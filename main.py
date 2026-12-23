@@ -1,12 +1,11 @@
-import sys
-import os  # <--- FONDAMENTALE per il riavvio forzato
+import os
 import logging
 from telegram import Update
 from telegram.ext import (
     ApplicationBuilder, CommandHandler, CallbackQueryHandler,
     ConversationHandler, MessageHandler, filters, ContextTypes
 )
-from telegram.error import TimedOut, NetworkError
+from telegram.error import NetworkError
 from telegram.request import HTTPXRequest
 
 import config
@@ -27,23 +26,11 @@ logging.getLogger("telegram").setLevel(logging.WARNING)
 logger = logging.getLogger(__name__)
 
 
-# --- FUNZIONE KILLER PER ERRORI DI RETE (CRUCIALE PER START.SH) ---
 async def global_error_handler(update: object, context: ContextTypes.DEFAULT_TYPE) -> None:
-    """
-    Questa funzione intercetta gli errori mentra il bot è attivo.
-    Se è un errore di rete, uccide il processo per far scattare start.sh.
-    """
-    try:
-        logger.error(f"⚠️ Eccezione rilevata: {context.error}")
-
-        # Se l'errore riguarda la connessione (Timeout, NetworkError, OSError)
-        if isinstance(context.error, (TimedOut, NetworkError, OSError)):
-            logger.error("🛑 CRASH DI RETE RILEVATO! Chiudo il processo forzatamente...")
-            # os._exit(1) è brutale: chiude tutto all'istante senza aspettare.
-            os._exit(1)
-    except:
-        # Se fallisce anche l'handler, chiudiamo comunque
-        os._exit(1)
+    """Registra l'errore senza fermare il bot: se cade la rete, la libreria ritenta da sola."""
+    # NetworkError comprende anche le richieste rifiutate da Telegram: basta il messaggio
+    traceback = None if isinstance(context.error, NetworkError) else context.error
+    logger.error(f"⚠️ Eccezione rilevata: {context.error}", exc_info=traceback)
 
 
 if __name__ == '__main__':
@@ -69,16 +56,30 @@ if __name__ == '__main__':
         .build()
     )
 
-    # --- REGISTRAZIONE DEL KILLER (Error Handler) ---
     app.add_error_handler(global_error_handler)
 
-    # --- CONVERSATION CATEGORIE ---
-    conv_cat = ConversationHandler(
+    # Chiudono l'operazione in corso e funzionano anche fuori da una conversazione
+    menu_handlers = [
+        CommandHandler("start", common.start),
+        CommandHandler("cancel", common.cancel),
+        CallbackQueryHandler(common.start, pattern='^main_menu$'),
+        CallbackQueryHandler(categories.menu_categorie, pattern='^menu_categorie$'),
+        CallbackQueryHandler(products.menu_prodotti, pattern='^menu_prodotti$'),
+        CallbackQueryHandler(products.show_full_inventory, pattern='^show_full_inventory$'),
+        CallbackQueryHandler(products.show_shopping_list, pattern='^show_shopping_list$')
+    ]
+
+    # --- CONVERSATION UNICA ---
+    # Una sola per categorie e prodotti: con due, il testo scritto per una poteva finire nell'altra
+    conv = ConversationHandler(
         entry_points=[
             CallbackQueryHandler(categories.ask_category_name, pattern='^add_cat$'),
-            CallbackQueryHandler(categories.list_categories_for_edit, pattern='^edit_cat_list$')
+            CallbackQueryHandler(categories.list_categories_for_edit, pattern='^edit_cat_list$'),
+            CallbackQueryHandler(products.step_1_ask_category, pattern='^add_prod_start$'),
+            CallbackQueryHandler(products.start_modify_flow, pattern='^mod_start$')
         ],
         states={
+            # Categorie
             constants.INSERIMENTO_NOME_CATEGORIA: [
                 MessageHandler(filters.TEXT & ~filters.COMMAND, categories.save_category),
                 CallbackQueryHandler(categories.menu_categorie, pattern='^back_to_cat_menu$')
@@ -93,24 +94,13 @@ if __name__ == '__main__':
                 CallbackQueryHandler(categories.list_categories_for_edit, pattern='^edit_cat_list$')
             ],
             constants.AZIONI_CATEGORIA: [
-                CallbackQueryHandler(categories.handle_category_actions, pattern='^(act_cat_|edit_cat_list)')
+                CallbackQueryHandler(categories.handle_category_actions, pattern='^(act_cat_|edit_cat_list|back_to_cat_panel)')
             ],
             constants.RINOMINA_CATEGORIA: [
                 MessageHandler(filters.TEXT & ~filters.COMMAND, categories.save_renamed_category),
                 CallbackQueryHandler(categories.handle_category_actions, pattern='^back_to_cat_panel$')
-            ]
-        },
-        fallbacks=[CommandHandler('cancel', common.cancel)],
-        per_message=False
-    )
-
-    # --- CONVERSATION PRODOTTI ---
-    conv_prod = ConversationHandler(
-        entry_points=[
-            CallbackQueryHandler(products.step_1_ask_category, pattern='^add_prod_start$'),
-            CallbackQueryHandler(products.start_modify_flow, pattern='^mod_start$')
-        ],
-        states={
+            ],
+            # Prodotti
             constants.SCELTA_CATEGORIA_PRODOTTO: [
                 CallbackQueryHandler(products.step_2_ask_name, pattern='^sel_cat_'),
                 CallbackQueryHandler(products.menu_prodotti, pattern='^menu_prodotti$')
@@ -138,38 +128,30 @@ if __name__ == '__main__':
                 CallbackQueryHandler(products.menu_prodotti, pattern='^menu_prodotti$')
             ]
         },
-        fallbacks=[CommandHandler('cancel', common.cancel),
-                   CallbackQueryHandler(common.cancel, pattern='^cancel_flow$')],
+        fallbacks=[*menu_handlers, CallbackQueryHandler(common.cancel, pattern='^cancel_flow$')],
+        allow_reentry=True,
         per_message=False
     )
 
     # Aggiunta Handlers
-    app.add_handler(conv_cat)
-    app.add_handler(conv_prod)
+    app.add_handler(conv)
+    app.add_handlers(menu_handlers)
 
-    app.add_handler(CommandHandler("start", common.start))
-    app.add_handler(CommandHandler("cancel", common.cancel))
-
-    # Menu Navigations
-    app.add_handler(CallbackQueryHandler(common.start, pattern='^main_menu$'))
-    app.add_handler(CallbackQueryHandler(categories.menu_categorie, pattern='^menu_categorie$'))
-    app.add_handler(CallbackQueryHandler(products.menu_prodotti, pattern='^menu_prodotti$'))
-
-    # Views & Prints
-    app.add_handler(CallbackQueryHandler(products.show_full_inventory, pattern='^show_full_inventory$'))
-    app.add_handler(CallbackQueryHandler(products.show_shopping_list, pattern='^show_shopping_list$'))
+    # Prints
     app.add_handler(CallbackQueryHandler(products.print_shopping_list_text, pattern='^print_shopping_list$'))
     app.add_handler(CallbackQueryHandler(products.print_full_inventory_text, pattern='^print_full_inventory$'))
+
+    # Sempre per ultimo: risponde ai bottoni che nessun altro ha gestito
+    app.add_handler(CallbackQueryHandler(common.expired_button))
 
     print("🚀 HomeStock è in esecuzione...")
     print("Premi Ctrl+C per fermare lo script start.sh")
 
     # 3. AVVIO CON GESTIONE CRASH
-    # Usiamo run_polling "pulito" perché la gestione errori è delegata a global_error_handler
-    # Tuttavia, teniamo il try/except esterno per catturare errori in fase di avvio iniziale.
+    # Il try/except cattura gli errori in fase di avvio iniziale.
     try:
         app.run_polling(allowed_updates=Update.ALL_TYPES)
     except Exception as e:
         print(f"\n❌ ERRORE FATALE MAIN: {e}")
-        # Se capita qualcosa qui, forziamo l'uscita per start.sh
+        # Uscita con errore: systemd (o start.sh) rilancia il bot
         os._exit(1)

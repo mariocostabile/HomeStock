@@ -1,5 +1,6 @@
 from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup
 from telegram.ext import ContextTypes, ConversationHandler, MessageHandler, filters
+from telegram.helpers import escape_markdown
 import database
 import constants
 import utils
@@ -19,7 +20,7 @@ async def menu_categorie(update: Update, context: ContextTypes.DEFAULT_TYPE):
         text += "\n_Nessuna categoria presente._"
     else:
         for cat in categorie:
-            text += f"\n• {cat['nome']}"
+            text += f"\n• {escape_markdown(cat['nome'])}"
 
     buttons = [
         InlineKeyboardButton("➕ Nuova Categoria", callback_data='add_cat'),
@@ -48,9 +49,9 @@ async def save_category(update: Update, context: ContextTypes.DEFAULT_TYPE):
     owner_id = update.effective_chat.id
 
     if database.add_category(owner_id, nome):
-        msg = f"✅ Categoria **{nome}** creata!"
+        msg = f"✅ Categoria **{escape_markdown(nome)}** creata!"
     else:
-        msg = f"❌ La categoria **{nome}** esiste già!"
+        msg = f"❌ La categoria **{escape_markdown(nome)}** esiste già!"
 
     buttons = [InlineKeyboardButton("➕ Ancora una", callback_data='add_cat')]
     markup = utils.create_smart_grid(buttons, back_button_data='back_to_cat_menu')
@@ -110,7 +111,7 @@ async def render_category_panel(query, cat_id):
     n_prod = database.count_products_in_category(cat_id)
 
     text = (
-        f"📂 **Modifica: {cat['nome']}**\n"
+        f"📂 **Modifica: {escape_markdown(cat['nome'])}**\n"
         f"Contiene {n_prod} prodotti.\n\n"
         f"Cosa vuoi fare?"
     )
@@ -149,7 +150,22 @@ async def handle_category_actions(update: Update, context: ContextTypes.DEFAULT_
         return await list_categories_for_edit(update, context)
 
     if action == 'act_cat_delete':
-        database.delete_category(cat_id)
+        cat = database.get_category_by_id(cat_id)
+        if not cat:
+            return await list_categories_for_edit(update, context)
+        await query.answer()
+        text = f"🗑️ **Eliminare {escape_markdown(cat['nome'])}?**"
+        n_prod = database.count_products_in_category(cat_id)
+        if n_prod:
+            text += f"\nProdotti che finiranno in \"Senza Categoria\": {n_prod}"
+        # L'ID sta nel bottone: la conferma elimina sempre la categoria mostrata qui
+        keyboard = [[InlineKeyboardButton("🔙 Annulla", callback_data='back_to_cat_panel')],
+                    [InlineKeyboardButton("🗑️ Sì, elimina", callback_data=f"act_cat_delok_{cat['id']}")]]
+        await query.edit_message_text(text, reply_markup=InlineKeyboardMarkup(keyboard), parse_mode='Markdown')
+        return constants.AZIONI_CATEGORIA
+
+    if action.startswith('act_cat_delok_'):
+        database.delete_category(action.split("_")[-1])
         context.user_data['flash_msg'] = "🗑️ **Categoria eliminata con successo!**"
         return await list_categories_for_edit(update, context)
 
@@ -172,7 +188,7 @@ async def save_renamed_category(update: Update, context: ContextTypes.DEFAULT_TY
     cat_id = context.user_data['edit_cat_id']
 
     if database.update_category_name(cat_id, new_name):
-        context.user_data['flash_msg'] = f"✅ Rinomina completata: **{new_name}**"
+        context.user_data['flash_msg'] = f"✅ Rinomina completata: **{escape_markdown(new_name)}**"
         return await list_categories_for_edit(update, context)
     else:
         await update.message.reply_text("❌ Esiste già una categoria con questo nome! Riprova o clicca Annulla.")

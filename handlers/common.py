@@ -14,6 +14,10 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     return ConversationHandler.END
 
 
+async def expired_button(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    await update.callback_query.answer("Menu non più attivo, scrivi /start")
+
+
 async def cancel(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if update.callback_query:
         await update.callback_query.answer()

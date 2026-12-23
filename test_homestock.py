@@ -1,0 +1,250 @@
+"""Prova il bot intero senza rete e con un database temporaneo: python -m unittest"""
+import datetime
+import json
+import os
+import runpy
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+os.environ["TELEGRAM_TOKEN"] = "1:finto"
+
+from telegram import CallbackQuery, Chat, Message, MessageEntity, Update, User
+from telegram.ext import Application
+from telegram.request import BaseRequest
+
+import database
+import utils
+
+USER = User(1, "Test", False)
+CHAT = Chat(1, "private")
+
+
+class FakeTelegram(BaseRequest):
+    """Risponde al posto di Telegram e registra le chiamate del bot."""
+    calls = []
+    edit_error = None
+
+    def __init__(self, **kwargs):
+        pass
+
+    read_timeout = 1
+
+    async def initialize(self):
+        pass
+
+    async def shutdown(self):
+        pass
+
+    async def do_request(self, url, method, request_data=None, **kwargs):
+        name = url.rsplit("/", 1)[1]
+        params = request_data.parameters if request_data else {}
+        self.calls.append((name, params))
+        if name == "editMessageText" and self.edit_error:
+            return 400, json.dumps({"ok": False, "description": self.edit_error}).encode()
+        if name == "getMe":
+            result = {"id": 1, "is_bot": True, "first_name": "Bot", "username": "bot"}
+        elif name in ("editMessageText", "sendMessage"):
+            result = {"message_id": 1, "date": 0, "chat": {"id": 1, "type": "private"}, "text": "x"}
+        else:
+            result = True
+        return 200, json.dumps({"ok": True, "result": result}).encode()
+
+
+class BotTest(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        captured = []
+        self.exit = mock.Mock()
+        for patch in (
+            mock.patch.object(database, "DB_NAME", os.path.join(folder.name, "test.db")),
+            mock.patch("telegram.request.HTTPXRequest", FakeTelegram),
+            mock.patch.object(Application, "run_polling", lambda app, **kwargs: captured.append(app)),
+            mock.patch("os._exit", self.exit),
+        ):
+            patch.start()
+            self.addCleanup(patch.stop)
+        FakeTelegram.calls = []
+        FakeTelegram.edit_error = None
+
+        runpy.run_path(str(Path(__file__).with_name("main.py")), run_name="__main__")
+        self.app = captured[0]
+        await self.app.initialize()
+        self.addAsyncCleanup(self.app.shutdown)
+
+        database.add_category(1, "Cucina")
+        database.add_product(1, 1, "Latte", 2, 1)
+
+    async def send(self, update):
+        FakeTelegram.calls.clear()
+        await self.app.process_update(update)
+
+    async def tap(self, data):
+        message = Message(1, datetime.datetime.now(), CHAT, from_user=USER, text="x")
+        query = CallbackQuery("1", USER, "1", data=data, message=message)
+        query.set_bot(self.app.bot)
+        message.set_bot(self.app.bot)
+        await self.send(Update(1, callback_query=query))
+
+    async def write(self, text):
+        entities = [MessageEntity("bot_command", 0, len(text))] if text.startswith("/") else []
+        message = Message(1, datetime.datetime.now(), CHAT, from_user=USER, text=text, entities=entities)
+        message.set_bot(self.app.bot)
+        await self.send(Update(1, message=message))
+
+    def shown(self):
+        return "\n".join(p["text"] for _, p in FakeTelegram.calls if p.get("text"))
+
+    def buttons(self):
+        markup = next(p["reply_markup"] for _, p in FakeTelegram.calls if "reply_markup" in p)
+        markup = json.loads(markup) if isinstance(markup, str) else markup
+        return [button["callback_data"] for row in markup["inline_keyboard"] for button in row]
+
+    # 1. Errori innocui e nomi con caratteri Markdown
+
+    async def test_rejected_edit_does_not_stop_the_bot(self):
+        FakeTelegram.edit_error = "Bad Request: message is not modified"
+        with self.assertLogs(level="ERROR"):
+            await self.tap("menu_prodotti")
+        self.exit.assert_not_called()
+
+    async def test_markdown_characters_in_names_are_escaped(self):
+        name = "a_b*c[d`"
+        escaped = r"a\_b\*c\[d\`"
+
+        await self.tap("add_cat")
+        await self.write(name)
+        self.assertIn(escaped, self.shown())
+        await self.tap("back_to_cat_menu")
+        self.assertIn(escaped, self.shown())
+        await self.tap("edit_cat_list")
+        await self.tap("sel_edit_cat_2")
+        self.assertIn(escaped, self.shown())
+        await self.tap("act_cat_delete")
+        self.assertIn(escaped, self.shown())
+        await self.tap("back_to_cat_panel")
+        await self.tap("act_cat_rename")
+        await self.write(name + "2")
+        self.assertIn(escaped + "2", self.shown())
+
+        await self.tap("add_prod_start")
+        await self.tap("sel_cat_2")
+        await self.write(name)
+        self.assertIn(escaped, self.shown())
+        await self.write("0")
+        await self.tap("back_to_step_3")
+        self.assertIn(escaped, self.shown())
+        await self.write("0")
+        await self.write("1")
+        self.assertIn(escaped, self.shown())
+        await self.tap("show_full_inventory")
+        self.assertEqual(self.shown().count(escaped), 2)
+        await self.tap("show_shopping_list")
+        self.assertIn(escaped, self.shown())
+        database.update_product_quantity(2, 1)
+        await self.tap("show_shopping_list")
+        self.assertIn(escaped, self.shown())
+        await self.tap("mod_start")
+        await self.tap("mod_prod_2")
+        self.assertEqual(self.shown().count(escaped), 2)
+        await self.tap("act_del_2")
+        self.assertIn(escaped, self.shown())
+
+    # 2. Bottoni morti
+
+    async def test_start_closes_any_open_operation(self):
+        for opening in (["add_prod_start", "sel_cat_1"], ["mod_start"], ["add_cat"],
+                        ["edit_cat_list", "sel_edit_cat_1"]):
+            for button in ("add_prod_start", "mod_start", "add_cat", "edit_cat_list"):
+                with self.subTest(opening=opening, button=button):
+                    for data in opening:
+                        await self.tap(data)
+                    await self.write("/start")
+                    await self.write("testo qualsiasi")
+                    self.assertEqual(FakeTelegram.calls, [])
+                    await self.tap(button)
+                    self.assertIn("editMessageText", [name for name, _ in FakeTelegram.calls])
+                    await self.write("/cancel")
+
+    async def test_menu_buttons_close_the_open_operation(self):
+        for button in ("main_menu", "menu_prodotti", "menu_categorie", "show_full_inventory", "show_shopping_list"):
+            with self.subTest(button=button):
+                await self.tap("add_cat")
+                await self.tap(button)
+                await self.write("testo qualsiasi")
+                self.assertEqual(len(database.get_categories(1)), 1)
+
+    async def test_product_name_is_not_saved_as_category(self):
+        await self.tap("add_cat")
+        await self.tap("add_prod_start")
+        await self.tap("sel_cat_1")
+        await self.write("Pane")
+        self.assertEqual(len(database.get_categories(1)), 1)
+        self.assertIn("Quantità attuale", self.shown())
+
+    async def test_expired_button_answers(self):
+        await self.tap("act_stock_plus_1")
+        self.assertIn("/start", self.shown())
+        self.assertEqual(database.get_product_by_id(1)["quantita"], 2)
+
+    # 3. Numeri
+
+    def test_parse_quantity(self):
+        for text, value in (("1,5", 1.5), ("1.5", 1.5), ("0", 0), (" 12 ", 12)):
+            self.assertEqual(utils.parse_quantity(text), value)
+        for text in ("-3", "nan", "inf", "1e999", "", "due"):
+            with self.subTest(text=text), self.assertRaises(ValueError):
+                utils.parse_quantity(text)
+
+    async def test_add_product_asks_again_after_a_bad_number(self):
+        await self.tap("add_prod_start")
+        await self.tap("sel_cat_1")
+        await self.write("Pane")
+        await self.write("nan")
+        await self.write("1,5")
+        await self.write("-1")
+        await self.write("0,5")
+        product = database.get_product_by_id(2)
+        self.assertEqual((product["quantita"], product["soglia_minima"]), (1.5, 0.5))
+
+    # 4. Conferma prima di eliminare
+
+    async def test_delete_product_needs_confirmation(self):
+        await self.tap("mod_start")
+        await self.tap("mod_prod_1")
+        await self.tap("act_del_1")
+        self.assertIn("Latte", self.shown())
+        self.assertIsNotNone(database.get_product_by_id(1))
+        cancel, confirm = self.buttons()
+
+        await self.tap(cancel)
+        self.assertIn("Gestione: Latte", self.shown())
+        self.assertIsNotNone(database.get_product_by_id(1))
+
+        await self.tap("act_del_1")
+        await self.tap(confirm)
+        self.assertIsNone(database.get_product_by_id(1))
+
+    async def test_delete_category_needs_confirmation(self):
+        await self.tap("edit_cat_list")
+        await self.tap("sel_edit_cat_1")
+        await self.tap("act_cat_delete")
+        self.assertIn("Cucina", self.shown())
+        self.assertIn("Senza Categoria", self.shown())
+        self.assertIsNotNone(database.get_category_by_id(1))
+        cancel, confirm = self.buttons()
+
+        await self.tap(cancel)
+        self.assertIn("Modifica: Cucina", self.shown())
+        self.assertIsNotNone(database.get_category_by_id(1))
+
+        await self.tap("act_cat_delete")
+        await self.tap(confirm)
+        self.assertIsNone(database.get_category_by_id(1))
+        self.assertIsNone(database.get_product_by_id(1)["categoria_id"])
+
+
+if __name__ == "__main__":
+    unittest.main()
