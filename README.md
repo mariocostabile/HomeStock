@@ -23,7 +23,7 @@ HomeStock supporta nativamente i gruppi Telegram.
 * **Sul web:** Con la web app attiva, rendi il bot amministratore del gruppo e scrivi `/webapp` nel gruppo. Entra solo chi ne fa parte: lo verifica il bot con Telegram.
 
 ### Web App
-* **Tablet in cucina:** Modalità per uno schermo fisso, in orizzontale o in verticale: bottoni grandi, tutti i comandi, tastierino numerico, schermo sempre acceso e dati che si aggiornano da soli. Si attiva dal menu e vale solo per quel dispositivo.
+* **Tablet in cucina:** Modalità per uno schermo fisso, in orizzontale o in verticale: bottoni grandi, tutti i comandi, cambio di inventario con un tocco, tastierino numerico, schermo sempre acceso e dati che si aggiornano da soli. Si attiva dal menu e vale solo per quel dispositivo.
 * **Personalizzazione:** Sette stili (Classico, Fumetto, Neon, Barattoli, Fumetto + barattoli, Caramella, Calamite), uno per il giorno e uno per la sera, ognuno con i suoi suoni, che si possono spegnere.
 
 ## Architettura Tecnica

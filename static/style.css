@@ -107,7 +107,7 @@ button:disabled { opacity: .55; cursor: default; }
 .stepper button, .stepper input { margin: 0; min-height: 3.25rem; font-size: 1.35rem; text-align: center; }
 
 @media (hover: hover) {
-  .tile:hover, .button:hover:not(.main), button:hover:not(.main, .quiet, :disabled), .list a:hover { border-color: var(--main); background: var(--page); }
+  .tile:hover, .button:hover:not(.main, [aria-current], [aria-pressed=true]), button:hover:not(.main, .more, .quiet, :disabled, [aria-pressed=true]), .list a:hover { border-color: var(--main); background: var(--page); }
 }
 
 /* Interruttori */
@@ -181,6 +181,12 @@ button, .button, .tile, .list a, .card .name, .number, #rail a, #back { transiti
 [data-kitchen] .list a { min-height: 5rem; border: 1px solid var(--line); border-radius: 1rem; background: var(--card); }
 [data-kitchen] .list li + li { border: 0; }
 [data-kitchen] .quiet { min-height: 3.5rem; }
+
+/* La scelta dell'inventario sta a destra del titolo, o sotto se non c'è posto */
+#inventories { display: flex; gap: .5rem; max-width: 100%; margin-bottom: .5rem; padding: .3rem; overflow-x: auto; scrollbar-width: none; }
+[data-kitchen] #inventories .button { flex: none; width: auto; min-height: 3.75rem; margin: 0; padding: .4rem 1.1rem; font-size: 1.1rem; font-weight: 700; }
+#inventories [aria-pressed=true] { background: var(--main); color: var(--on-main); }
+[data-kitchen] #back[hidden] ~ :is(#where, #logout) { order: 1; }
 
 .chips { display: flex; gap: .6rem; margin: 0 -1.25rem 1rem 0; padding: .3rem 1.25rem .3rem .3rem; overflow-x: auto; scrollbar-width: none; }
 .chips .button { flex: none; width: auto; min-height: 3.75rem; margin: 0; padding: .5rem 1.25rem; font-weight: 700; }
