@@ -39,10 +39,11 @@ HomeStock/
 │   ├── categories.py       # Logica CRUD Categorie
 │   ├── common.py           # Comandi Start e Cancel
 │   └── products.py         # Gestione Prodotti e visualizzazioni
-├── .env                    # Variabili d'ambiente (Token API)
+├── .env                    # TELEGRAM_TOKEN e HOMESTOCK_KEY (chiave che cifra i nomi)
 ├── .gitignore              # Regole di esclusione Git
 ├── config.py               # Caricamento configurazioni
 ├── constants.py            # Definizioni degli stati per ConversationHandler
+├── crypto.py               # Cifratura dei nomi nel database
 ├── database.py             # Connessione SQLite e query
 ├── main.py                 # Entry point e routing
 ├── utils.py                # Helper UI e funzioni di formattazione
