@@ -532,7 +532,10 @@ function settings() {
         play("ok");
         keepAwake();
         show("home");
-        go("#/");
+        // Si resta davanti alle impostazioni, che nelle due modalità stanno in schermate diverse
+        history.replaceState(null, "", kitchen ? "#/more" : "#/");
+        navigate();
+        $("kitchen").scrollIntoView({ block: "center" });
       }),
     link("🎨 Personalizzazione", "#/style"));
 }
