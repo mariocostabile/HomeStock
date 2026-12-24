@@ -1,5 +1,7 @@
 from telegram import Chat, InlineKeyboardButton, InlineKeyboardMarkup, Update
 from telegram.ext import ContextTypes, ConversationHandler
+import accounts
+import config
 import database
 import utils
 
@@ -28,9 +30,11 @@ Salvo solo quello che serve all'inventario:
 
 I nomi di categorie e prodotti sono cifrati nel database. Non salvo il tuo nome, il tuo telefono o gli altri messaggi.
 
+Se attivi la web app salvo anche il tuo ID Telegram e un'impronta della password, che non permette di leggerla.
+
 Chi gestisce il bot non guarda gli inventari. Tecnicamente potrebbe accedervi, solo per risolvere un problema.
 
-/cancella_dati elimina tutto l'inventario di questa chat"""
+/cancella_dati elimina tutto l'inventario di questa chat e, in privato, anche l'accesso web"""
 
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -52,6 +56,21 @@ async def privacy(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.effective_message.reply_text(PRIVACY_TEXT)
 
 
+async def webapp(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    message = update.effective_message
+    if update.effective_chat.type != Chat.PRIVATE:
+        # Il link vale come una password: in un gruppo lo vedrebbero tutti
+        await message.reply_text("🌐 Per la web app scrivimi /webapp in privato.")
+        return
+
+    user_id = update.effective_user.id
+    link = f"{config.WEB_URL}#{user_id}.{accounts.create_link(user_id)}"
+    await message.reply_text(
+        f"🌐 HomeStock sul web\n\nIl tuo ID: {user_id}\nUsalo per entrare, insieme alla password.\n\n"
+        "Il bottone vale 10 minuti e una volta sola. Non inoltrare questo messaggio.",
+        reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🔑 Scegli la password", url=link)]]))
+
+
 async def can_delete_all(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """In privato chiunque, sui propri dati. Nei gruppi solo gli amministratori"""
     chat, message = update.effective_chat, update.effective_message
@@ -66,14 +85,16 @@ async def can_delete_all(update: Update, context: ContextTypes.DEFAULT_TYPE):
 async def ask_delete_all(update: Update, context: ContextTypes.DEFAULT_TYPE):
     message, owner_id = update.effective_message, update.effective_chat.id
     categories, products = len(database.get_categories(owner_id)), len(database.get_products(owner_id))
+    web_access = " Elimini anche l'accesso web." if accounts.has_account(owner_id) else ""
 
     if not await can_delete_all(update, context):
         await message.reply_text("⛔ Solo un amministratore del gruppo può eliminare tutto l'inventario.")
-    elif not categories and not products:
+    elif not categories and not products and not web_access:
         await message.reply_text("L'inventario è già vuoto.")
     else:
         await message.reply_text(
-            f"🗑️ Eliminare tutto l'inventario?\n{categories} categorie e {products} prodotti. Non si può annullare.",
+            f"🗑️ Eliminare tutto l'inventario?\n{categories} categorie e {products} prodotti."
+            f"{web_access} Non si può annullare.",
             reply_markup=InlineKeyboardMarkup([
                 [InlineKeyboardButton("🔙 Annulla", callback_data='main_menu')],
                 [InlineKeyboardButton("🗑️ Sì, elimina tutto", callback_data='wipe_ok')]
@@ -88,6 +109,7 @@ async def delete_all(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return ConversationHandler.END
 
     database.delete_all_data(update.effective_chat.id)
+    accounts.delete_account(update.effective_chat.id)  # nei gruppi non trova niente: gli account sono di persone
     await query.answer()
     await query.edit_message_text("🗑️ Inventario eliminato.", reply_markup=utils.get_main_menu_keyboard())
     return ConversationHandler.END

@@ -4,12 +4,11 @@ from dotenv import load_dotenv
 # Carica le variabili dal file .env
 load_dotenv()
 
-# Legge il token
+# Token di Telegram: serve solo al bot, che lo controlla in main.py. La web app non deve averlo
 TOKEN = os.getenv("TELEGRAM_TOKEN")
 
-# Se non lo trova, ferma tutto e ti avvisa
-if not TOKEN:
-    raise ValueError("ERRORE: Nessun Token trovato! Controlla il file .env")
+# Indirizzo pubblico della web app, con la barra finale. Senza, il comando /webapp non esiste
+WEB_URL = os.getenv("HOMESTOCK_WEB_URL")
 
 # Chiave che cifra i nomi nel database: 64 byte in esadecimale. Se si perde, i nomi non si recuperano
 try:
