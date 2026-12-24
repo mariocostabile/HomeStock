@@ -90,6 +90,36 @@ def init_db():
         conn.close()
 
 # ==========================
+# SEZIONE CHAT
+# ==========================
+
+def delete_all_data(owner_id):
+    """Elimina tutto l'inventario di una chat"""
+    conn = get_connection()
+    conn.execute("PRAGMA secure_delete = ON")  # sovrascrive i dati, non li segna soltanto come liberi
+    conn.execute("DELETE FROM prodotti WHERE owner_id = ?", (owner_id,))
+    conn.execute("DELETE FROM categorie WHERE owner_id = ?", (owner_id,))
+    conn.commit()
+    conn.close()
+
+def move_owner(old_id, new_id):
+    """Sposta l'inventario su un altro owner_id. I nomi vanno cifrati di nuovo, perché dipendono da owner_id"""
+    conn = get_connection()
+    for cat in read_rows(conn.execute("SELECT * FROM categorie WHERE owner_id = ?", (old_id,))):
+        name = crypto.encrypt(new_id, cat["nome"])
+        same = conn.execute("SELECT id FROM categorie WHERE owner_id = ? AND nome = ?", (new_id, name)).fetchone()
+        if same:
+            conn.execute("UPDATE prodotti SET categoria_id = ? WHERE categoria_id = ?", (same["id"], cat["id"]))
+            conn.execute("DELETE FROM categorie WHERE id = ?", (cat["id"],))
+        else:
+            conn.execute("UPDATE categorie SET owner_id = ?, nome = ? WHERE id = ?", (new_id, name, cat["id"]))
+    for prod in read_rows(conn.execute("SELECT * FROM prodotti WHERE owner_id = ?", (old_id,))):
+        conn.execute("UPDATE prodotti SET owner_id = ?, nome = ? WHERE id = ?",
+                     (new_id, crypto.encrypt(new_id, prod["nome"]), prod["id"]))
+    conn.commit()
+    conn.close()
+
+# ==========================
 # SEZIONE CATEGORIE
 # ==========================
 
