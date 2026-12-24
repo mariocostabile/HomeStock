@@ -13,6 +13,9 @@ import crypto
 
 DB_NAME = "homestock.db"
 
+class DuplicateName(Exception):
+    """Nella stessa categoria c'è già un prodotto con questo nome"""
+
 def get_connection():
     conn = sqlite3.connect(DB_NAME)
     conn.row_factory = sqlite3.Row
@@ -28,6 +31,19 @@ def read_rows(cursor):
                 row[column] = crypto.decrypt(row["owner_id"], row[column])
         rows.append(row)
     return rows
+
+def find_name(rows, name):
+    """La riga con lo stesso nome, senza badare a maiuscole e spazi. Non può farlo SQL, che vede solo nomi cifrati"""
+    def key(text):
+        return " ".join(text.split()).casefold()
+    return next((row for row in rows if key(row["nome"]) == key(name)), None)
+
+def check_product_name(conn, owner_id, category_id, name, product_id=None):
+    """DuplicateName se un prodotto diverso da product_id ha già questo nome nella categoria"""
+    if find_name(read_rows(conn.execute(
+            "SELECT * FROM prodotti WHERE owner_id = ? AND categoria_id IS ? AND id IS NOT ?",
+            (owner_id, category_id, product_id))), name):
+        raise DuplicateName(name)
 
 def by_category_and_name(product):
     """Prima i prodotti senza categoria. L'ordine non può farlo SQL, che vede solo nomi cifrati"""
@@ -106,13 +122,13 @@ def move_owner(old_id, new_id):
     """Sposta l'inventario su un altro owner_id. I nomi vanno cifrati di nuovo, perché dipendono da owner_id"""
     conn = get_connection()
     for cat in read_rows(conn.execute("SELECT * FROM categorie WHERE owner_id = ?", (old_id,))):
-        name = crypto.encrypt(new_id, cat["nome"])
-        same = conn.execute("SELECT id FROM categorie WHERE owner_id = ? AND nome = ?", (new_id, name)).fetchone()
+        same = find_name(read_rows(conn.execute("SELECT * FROM categorie WHERE owner_id = ?", (new_id,))), cat["nome"])
         if same:
             conn.execute("UPDATE prodotti SET categoria_id = ? WHERE categoria_id = ?", (same["id"], cat["id"]))
             conn.execute("DELETE FROM categorie WHERE id = ?", (cat["id"],))
         else:
-            conn.execute("UPDATE categorie SET owner_id = ?, nome = ? WHERE id = ?", (new_id, name, cat["id"]))
+            conn.execute("UPDATE categorie SET owner_id = ?, nome = ? WHERE id = ?",
+                         (new_id, crypto.encrypt(new_id, cat["nome"]), cat["id"]))
     for prod in read_rows(conn.execute("SELECT * FROM prodotti WHERE owner_id = ?", (old_id,))):
         conn.execute("UPDATE prodotti SET owner_id = ?, nome = ? WHERE id = ?",
                      (new_id, crypto.encrypt(new_id, prod["nome"]), prod["id"]))
@@ -124,14 +140,16 @@ def move_owner(old_id, new_id):
 # ==========================
 
 def add_category(owner_id, nome_categoria):
+    """Restituisce False se il nome esiste già"""
     conn = get_connection()
     try:
+        conn.execute("BEGIN IMMEDIATE")  # tra il controllo e la scrittura nessun altro può aggiungere lo stesso nome
+        if find_name(read_rows(conn.execute("SELECT * FROM categorie WHERE owner_id = ?", (owner_id,))), nome_categoria):
+            return False
         conn.execute("INSERT INTO categorie (owner_id, nome) VALUES (?, ?)",
                      (owner_id, crypto.encrypt(owner_id, nome_categoria)))
         conn.commit()
         return True
-    except sqlite3.IntegrityError:
-        return False
     finally:
         conn.close()
 
@@ -161,15 +179,18 @@ def count_products_in_category(owner_id, cat_id):
     return count
 
 def update_category_name(owner_id, cat_id, new_name):
-    """Rinomina una categoria"""
+    """Restituisce False se un'altra categoria ha già questo nome"""
     conn = get_connection()
     try:
+        conn.execute("BEGIN IMMEDIATE")
+        others = conn.execute("SELECT * FROM categorie WHERE owner_id = ? AND id IS NOT CAST(? AS INTEGER)",
+                              (owner_id, cat_id))
+        if find_name(read_rows(others), new_name):
+            return False
         conn.execute("UPDATE categorie SET nome = ? WHERE id = ? AND owner_id = ?",
                      (crypto.encrypt(owner_id, new_name), cat_id, owner_id))
         conn.commit()
         return True
-    except sqlite3.IntegrityError:
-        return False # Nome già esistente
     finally:
         conn.close()
 
@@ -188,15 +209,19 @@ def delete_category(owner_id, cat_id):
 # ==========================
 
 def add_product(owner_id, categoria_id, nome, quantita, soglia):
-    """Restituisce False se la categoria non esiste in questo inventario"""
+    """Restituisce False se la categoria non esiste in questo inventario. DuplicateName se il nome c'è già"""
     conn = get_connection()
-    curs = conn.execute('''
-        INSERT INTO prodotti (owner_id, categoria_id, nome, quantita, soglia_minima)
-        SELECT owner_id, id, ?, ?, ? FROM categorie WHERE id = ? AND owner_id = ?
-    ''', (crypto.encrypt(owner_id, nome), quantita, soglia, categoria_id, owner_id))
-    conn.commit()
-    conn.close()
-    return curs.rowcount > 0
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        check_product_name(conn, owner_id, categoria_id, nome)
+        curs = conn.execute('''
+            INSERT INTO prodotti (owner_id, categoria_id, nome, quantita, soglia_minima)
+            SELECT owner_id, id, ?, ?, ? FROM categorie WHERE id = ? AND owner_id = ?
+        ''', (crypto.encrypt(owner_id, nome), quantita, soglia, categoria_id, owner_id))
+        conn.commit()
+        return curs.rowcount > 0
+    finally:
+        conn.close()
 
 def get_products(owner_id):
     conn = get_connection()
@@ -263,16 +288,40 @@ def update_product_threshold(owner_id, product_id, new_threshold):
     conn.commit()
     conn.close()
 
-def update_product_category(owner_id, product_id, new_category_id):
-    """Restituisce False se il prodotto o la categoria non esistono in questo inventario"""
+def rename_product(owner_id, product_id, new_name):
+    """Restituisce False se il prodotto non esiste in questo inventario. DuplicateName se il nome c'è già"""
     conn = get_connection()
-    curs = conn.execute('''
-        UPDATE prodotti SET categoria_id = ?
-        WHERE id = ? AND owner_id = ? AND EXISTS (SELECT 1 FROM categorie WHERE id = ? AND owner_id = ?)
-    ''', (new_category_id, product_id, owner_id, new_category_id, owner_id))
-    conn.commit()
-    conn.close()
-    return curs.rowcount > 0
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        product = conn.execute("SELECT id, categoria_id FROM prodotti WHERE id = ? AND owner_id = ?",
+                               (product_id, owner_id)).fetchone()
+        if not product:
+            return False
+        check_product_name(conn, owner_id, product["categoria_id"], new_name, product["id"])
+        conn.execute("UPDATE prodotti SET nome = ? WHERE id = ?", (crypto.encrypt(owner_id, new_name), product["id"]))
+        conn.commit()
+        return True
+    finally:
+        conn.close()
+
+def update_product_category(owner_id, product_id, new_category_id):
+    """Restituisce False se il prodotto o la categoria non esistono in questo inventario.
+    DuplicateName se la nuova categoria ha già un prodotto con lo stesso nome"""
+    conn = get_connection()
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        products = read_rows(conn.execute("SELECT * FROM prodotti WHERE id = ? AND owner_id = ?", (product_id, owner_id)))
+        if not products:
+            return False
+        check_product_name(conn, owner_id, new_category_id, products[0]["nome"], products[0]["id"])
+        curs = conn.execute('''
+            UPDATE prodotti SET categoria_id = ?
+            WHERE id = ? AND owner_id = ? AND EXISTS (SELECT 1 FROM categorie WHERE id = ? AND owner_id = ?)
+        ''', (new_category_id, product_id, owner_id, new_category_id, owner_id))
+        conn.commit()
+        return curs.rowcount > 0
+    finally:
+        conn.close()
 
 def delete_product(owner_id, product_id):
     """Restituisce False se il prodotto non esiste in questo inventario"""

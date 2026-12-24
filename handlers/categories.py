@@ -203,5 +203,7 @@ async def save_renamed_category(update: Update, context: ContextTypes.DEFAULT_TY
         context.user_data['flash_msg'] = f"✅ Rinomina completata: **{escape_markdown(new_name)}**"
         return await list_categories_for_edit(update, context)
     else:
-        await update.message.reply_text("❌ Esiste già una categoria con questo nome! Riprova o clicca Annulla.")
+        keyboard = [[InlineKeyboardButton("🔙 Annulla", callback_data='back_to_cat_panel')]]
+        await update.message.reply_text("❌ Esiste già una categoria con questo nome! Riprova o clicca Annulla.",
+                                        reply_markup=InlineKeyboardMarkup(keyboard))
         return constants.RINOMINA_CATEGORIA

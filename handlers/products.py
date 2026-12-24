@@ -7,6 +7,10 @@ import database
 import constants
 import utils
 
+SHOPPING_LIST_TITLE = "🚨 Lista della spesa"
+INVENTORY_TITLE = "📋 Inventario completo"
+DUPLICATE_TEXT = "⚠️ In questa categoria c'è già un prodotto con questo nome."
+
 
 # --- MENU PRODOTTI ---
 async def menu_prodotti(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -44,9 +48,9 @@ async def show_full_inventory(update: Update, context: ContextTypes.DEFAULT_TYPE
     products = database.get_products(owner_id)
 
     # shopping_list_mode=False (default) -> Inventario standard
-    message_text = utils.format_inventory_message(products, title="📋 **Situazione Dispensa**", shopping_list_mode=False)
+    message_text = utils.format_inventory_message(products, title=INVENTORY_TITLE, shopping_list_mode=False)
 
-    buttons = [InlineKeyboardButton("📤 Invia in Chat", callback_data='print_full_inventory')]
+    buttons = utils.create_send_buttons(message_text, 'print_full_inventory') if products else []
     await show_page(query, message_text, 'show_full_inventory', buttons)
     return ConversationHandler.END
 
@@ -65,8 +69,8 @@ async def show_shopping_list(update: Update, context: ContextTypes.DEFAULT_TYPE)
         buttons = []
     else:
         # shopping_list_mode=True -> Divide Rossi e Gialli
-        message_text = utils.format_inventory_message(products, title="🚨 **Prodotti in Esaurimento**", shopping_list_mode=True)
-        buttons = [InlineKeyboardButton("📤 Invia in Chat", callback_data='print_shopping_list')]
+        message_text = utils.format_inventory_message(products, title=SHOPPING_LIST_TITLE, shopping_list_mode=True)
+        buttons = utils.create_send_buttons(message_text, 'print_shopping_list')
 
     await show_page(query, message_text, 'show_shopping_list', buttons)
     return ConversationHandler.END
@@ -85,7 +89,7 @@ async def print_shopping_list_text(update: Update, context: ContextTypes.DEFAULT
     if not products: return
 
     # shopping_list_mode=True -> Divide Rossi e Gialli
-    message_text = utils.format_inventory_message(products, title="🛒 **LISTA DELLA SPESA**", shopping_list_mode=True)
+    message_text = utils.format_inventory_message(products, title=SHOPPING_LIST_TITLE, shopping_list_mode=True)
 
     await query.message.delete()
     for page in utils.split_pages(message_text):
@@ -104,7 +108,7 @@ async def print_full_inventory_text(update: Update, context: ContextTypes.DEFAUL
     chat_id = update.effective_chat.id
     products = database.get_products(chat_id)
 
-    message_text = utils.format_inventory_message(products, title="📦 **INVENTARIO TOTALE**")
+    message_text = utils.format_inventory_message(products, title=INVENTORY_TITLE)
 
     await query.message.delete()
     for page in utils.split_pages(message_text):
@@ -163,6 +167,12 @@ async def step_3_ask_qty(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if update.message:
         if await utils.reject_long_name(update.message, back_button_data='back_to_step_1'):
             return constants.NOME_PRODOTTO
+        products = database.get_products_by_category(update.effective_chat.id, context.user_data['temp_cat_id'])
+        if database.find_name(products, update.message.text):
+            keyboard = [[InlineKeyboardButton("🔙 Indietro", callback_data='back_to_step_1')]]
+            await update.message.reply_text(f"{DUPLICATE_TEXT} Scrivi un altro nome:",
+                                            reply_markup=InlineKeyboardMarkup(keyboard))
+            return constants.NOME_PRODOTTO
         context.user_data['temp_nome'] = update.message.text
         keyboard = [[InlineKeyboardButton("🔙 Indietro", callback_data='back_to_step_2')]]
         await update.message.reply_text(
@@ -188,7 +198,7 @@ async def step_4_ask_threshold(update: Update, context: ContextTypes.DEFAULT_TYP
             # ERRORE: Non è un numero. Aggiungiamo il tasto indietro!
             keyboard = [[InlineKeyboardButton("🔙 Indietro", callback_data='back_to_step_2')]]
             await update.message.reply_text(
-                "⚠️ **Devi inserire un numero intero, da 0 in su!**\n(Es: 1, 5, 10)\n\nRiprova o torna indietro:",
+                f"⚠️ **Devi inserire un numero intero, da 0 a {constants.MAX_QUANTITY}!**\n(Es: 1, 5, 10)\n\nRiprova o torna indietro:",
                 reply_markup=InlineKeyboardMarkup(keyboard),
                 parse_mode='Markdown'
             )
@@ -197,7 +207,7 @@ async def step_4_ask_threshold(update: Update, context: ContextTypes.DEFAULT_TYP
 
         # Se è andato tutto bene, procediamo a chiedere la soglia
         keyboard = [[InlineKeyboardButton("🔙 Indietro", callback_data='back_to_step_3')]]
-        await update.message.reply_text("4️⃣ **Quantità Minima?**\n(Sotto questo numero ti avviserò)",
+        await update.message.reply_text("4️⃣ **Quantità Minima?**\n(Da questo numero in giù finisce nella lista della spesa)",
                                         reply_markup=InlineKeyboardMarkup(keyboard), parse_mode='Markdown')
 
     # Caso callback (Tasto Indietro premuto dallo step successivo)
@@ -218,7 +228,7 @@ async def step_5_save_final(update: Update, context: ContextTypes.DEFAULT_TYPE):
         # ERRORE: Non è un numero. Aggiungiamo il tasto indietro!
         keyboard = [[InlineKeyboardButton("🔙 Indietro", callback_data='back_to_step_3')]]
         await update.message.reply_text(
-            "⚠️ **Devi inserire un numero intero, da 0 in su!**\nRiprova o torna indietro:",
+            f"⚠️ **Devi inserire un numero intero, da 0 a {constants.MAX_QUANTITY}!**\nRiprova o torna indietro:",
             reply_markup=InlineKeyboardMarkup(keyboard),
             parse_mode='Markdown'
         )
@@ -230,13 +240,17 @@ async def step_5_save_final(update: Update, context: ContextTypes.DEFAULT_TYPE):
     qty = context.user_data['temp_qty']
 
     # Salvataggio nel DB
-    added = database.add_product(
-        owner_id,
-        context.user_data['temp_cat_id'],
-        context.user_data['temp_nome'],
-        qty,
-        input_soglia
-    )
+    try:
+        added = database.add_product(
+            owner_id,
+            context.user_data['temp_cat_id'],
+            context.user_data['temp_nome'],
+            qty,
+            input_soglia
+        )
+    except database.DuplicateName:
+        await update.message.reply_text(DUPLICATE_TEXT, reply_markup=utils.get_main_menu_keyboard())
+        return ConversationHandler.END
     if not added:
         await update.message.reply_text("⚠️ Categoria non trovata, prodotto non aggiunto.",
                                         reply_markup=utils.get_main_menu_keyboard())
@@ -246,7 +260,7 @@ async def step_5_save_final(update: Update, context: ContextTypes.DEFAULT_TYPE):
     real_qty = int(qty) if qty.is_integer() else qty
     real_soglia = int(input_soglia) if input_soglia.is_integer() else input_soglia
 
-    msg = f"✅ **{escape_markdown(context.user_data['temp_nome'])}** aggiunto!\n(Stock: {real_qty} | Minimo: {real_soglia})"
+    msg = f"✅ **{escape_markdown(context.user_data['temp_nome'])}** aggiunto!\n(Quantità: {real_qty} | Minimo: {real_soglia})"
 
     keyboard = [[InlineKeyboardButton("➕ Altro", callback_data='add_prod_start')],
                 [InlineKeyboardButton("🏠 Menu", callback_data='main_menu')]]
@@ -334,11 +348,13 @@ def build_control_panel(prod):
     )
 
     keyboard = [
-        [InlineKeyboardButton("➖ Stock", callback_data=f"act_stock_minus_{prod['id']}"),
-         InlineKeyboardButton("Stock ➕", callback_data=f"act_stock_plus_{prod['id']}")],
+        [InlineKeyboardButton("➖ Quantità", callback_data=f"act_stock_minus_{prod['id']}"),
+         InlineKeyboardButton("Quantità ➕", callback_data=f"act_stock_plus_{prod['id']}")],
         [InlineKeyboardButton("🔢 Inserisci quantità", callback_data=f"act_qty_{prod['id']}")],
         [InlineKeyboardButton("➖ Minimo", callback_data=f"act_thr_minus_{prod['id']}"),
          InlineKeyboardButton("Minimo ➕", callback_data=f"act_thr_plus_{prod['id']}")],
+        [InlineKeyboardButton("🔢 Inserisci minimo", callback_data=f"act_min_{prod['id']}")],
+        [InlineKeyboardButton("✏️ Rinomina", callback_data=f"act_ren_{prod['id']}")],
         [InlineKeyboardButton("📂 Sposta in Categoria", callback_data=f"act_move_start_{prod['id']}")],
         [InlineKeyboardButton("🗑️ Elimina Prodotto", callback_data=f"act_del_{prod['id']}")],
         [InlineKeyboardButton("🔙 Indietro", callback_data="back_to_prod_list")]
@@ -362,17 +378,38 @@ async def save_typed_quantity(update: Update, context: ContextTypes.DEFAULT_TYPE
     except ValueError:
         keyboard = [[InlineKeyboardButton("🔙 Annulla", callback_data=f"mod_prod_{prod_id}")]]
         await update.message.reply_text(
-            "⚠️ **Devi inserire un numero intero, da 0 in su!**\n(Es: 1, 5, 10)\n\nRiprova o annulla:",
+            f"⚠️ **Devi inserire un numero intero, da 0 a {constants.MAX_QUANTITY}!**\n(Es: 1, 5, 10)\n\nRiprova o annulla:",
             reply_markup=InlineKeyboardMarkup(keyboard), parse_mode='Markdown')
         return constants.INSERIMENTO_QUANTITA
 
-    database.update_product_quantity(owner_id, prod_id, new_val)
+    context.user_data['qty_save'](owner_id, prod_id, new_val)
     prod = database.get_product_by_id(owner_id, prod_id)
     if not prod:
         await update.message.reply_text("⚠️ Prodotto non trovato.", reply_markup=utils.get_main_menu_keyboard())
         return ConversationHandler.END
 
     text, markup = build_control_panel(prod)
+    await update.message.reply_text(text, reply_markup=markup, parse_mode='Markdown')
+    return constants.MODIFICA_PRODOTTO
+
+
+async def save_renamed_product(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    owner_id = update.effective_chat.id
+    prod_id = context.user_data['rename_prod_id']
+    if await utils.reject_long_name(update.message, back_button_data=f"mod_prod_{prod_id}"):
+        return constants.RINOMINA_PRODOTTO
+    try:
+        renamed = database.rename_product(owner_id, prod_id, update.message.text)
+    except database.DuplicateName:
+        keyboard = [[InlineKeyboardButton("🔙 Annulla", callback_data=f"mod_prod_{prod_id}")]]
+        await update.message.reply_text(f"{DUPLICATE_TEXT} Scrivi un altro nome:",
+                                        reply_markup=InlineKeyboardMarkup(keyboard))
+        return constants.RINOMINA_PRODOTTO
+    if not renamed:
+        await update.message.reply_text("⚠️ Prodotto non trovato.", reply_markup=utils.get_main_menu_keyboard())
+        return ConversationHandler.END
+
+    text, markup = build_control_panel(database.get_product_by_id(owner_id, prod_id))
     await update.message.reply_text(text, reply_markup=markup, parse_mode='Markdown')
     return constants.MODIFICA_PRODOTTO
 
@@ -454,18 +491,35 @@ async def manage_product_selection(update: Update, context: ContextTypes.DEFAULT
             await list_products_for_category(query, context, cat_id)
             return constants.MODIFICA_PRODOTTO
 
-        if action_type == "qty":
+        if action_type in ("qty", "min"):
             prod = database.get_product_by_id(owner_id, parts[2])
             if not prod:
                 await query.answer("Errore: Prodotto non trovato.", show_alert=True)
                 return constants.MODIFICA_PRODOTTO
             await query.answer()
             context.user_data['qty_prod_id'] = prod['id']
+            if action_type == "qty":
+                title, save = "Quantità attuale", database.update_product_quantity
+            else:
+                title, save = "Minimo", database.update_product_threshold
+            context.user_data['qty_save'] = save
             keyboard = [[InlineKeyboardButton("🔙 Annulla", callback_data=f"mod_prod_{prod['id']}")]]
             await query.edit_message_text(
-                f"🔢 **Quantità attuale di {escape_markdown(prod['nome'])}?**\n(Scrivi solo il numero)",
+                f"🔢 **{title} di {escape_markdown(prod['nome'])}?**\n(Scrivi solo il numero)",
                 reply_markup=InlineKeyboardMarkup(keyboard), parse_mode='Markdown')
             return constants.INSERIMENTO_QUANTITA
+
+        if action_type == "ren":
+            prod = database.get_product_by_id(owner_id, parts[2])
+            if not prod:
+                await query.answer("Errore: Prodotto non trovato.", show_alert=True)
+                return constants.MODIFICA_PRODOTTO
+            await query.answer()
+            context.user_data['rename_prod_id'] = prod['id']
+            keyboard = [[InlineKeyboardButton("🔙 Annulla", callback_data=f"mod_prod_{prod['id']}")]]
+            await query.edit_message_text(f"✏️ **Scrivi il nuovo nome di {escape_markdown(prod['nome'])}:**",
+                                          reply_markup=InlineKeyboardMarkup(keyboard), parse_mode='Markdown')
+            return constants.RINOMINA_PRODOTTO
 
         if action_type == "move" and parts[2] == "start":
             prod_id = parts[3]
@@ -475,7 +529,12 @@ async def manage_product_selection(update: Update, context: ContextTypes.DEFAULT
         if action_type == "move" and parts[2] == "do":
             prod_id = parts[3]
             new_cat_id = parts[4]
-            if not database.update_product_category(owner_id, prod_id, new_cat_id):
+            try:
+                moved = database.update_product_category(owner_id, prod_id, new_cat_id)
+            except database.DuplicateName:
+                await query.answer(DUPLICATE_TEXT, show_alert=True)
+                return constants.MODIFICA_PRODOTTO
+            if not moved:
                 await query.answer("Errore: Prodotto o categoria non trovati.", show_alert=True)
                 return constants.MODIFICA_PRODOTTO
             await query.answer("✅ Prodotto spostato!")
@@ -493,14 +552,14 @@ async def manage_product_selection(update: Update, context: ContextTypes.DEFAULT
 
         if target == "stock":
             new_val = prod['quantita'] + 1 if action == "plus" else prod['quantita'] - 1
-            if new_val < 0: new_val = 0
+            new_val = min(max(new_val, 0), constants.MAX_QUANTITY)
             database.update_product_quantity(owner_id, prod_id, new_val)
-            await query.answer(f"Stock: {new_val}")
+            await query.answer(f"Quantità: {new_val:g}")
         elif target == "thr":
             new_val = prod['soglia_minima'] + 1 if action == "plus" else prod['soglia_minima'] - 1
-            if new_val < 0: new_val = 0
+            new_val = min(max(new_val, 0), constants.MAX_QUANTITY)
             database.update_product_threshold(owner_id, prod_id, new_val)
-            await query.answer(f"Soglia: {new_val}")
+            await query.answer(f"Minimo: {new_val:g}")
 
         updated_prod = database.get_product_by_id(owner_id, prod_id)
         await show_control_panel(query, updated_prod)
