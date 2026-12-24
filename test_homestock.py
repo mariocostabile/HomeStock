@@ -192,9 +192,9 @@ class BotTest(unittest.IsolatedAsyncioTestCase):
     # 3. Numeri
 
     def test_parse_quantity(self):
-        for text, value in (("1,5", 1.5), ("1.5", 1.5), ("0", 0), (" 12 ", 12)):
+        for text, value in (("0", 0), ("3", 3), (" 12 ", 12)):
             self.assertEqual(utils.parse_quantity(text), value)
-        for text in ("-3", "nan", "inf", "1e999", "", "due"):
+        for text in ("2,5", "2.5", "1.000", "-3", "nan", "inf", "1e999", "9" * 400, "", "due"):
             with self.subTest(text=text), self.assertRaises(ValueError):
                 utils.parse_quantity(text)
 
@@ -202,12 +202,14 @@ class BotTest(unittest.IsolatedAsyncioTestCase):
         await self.tap("add_prod_start")
         await self.tap("sel_cat_1")
         await self.write("Pane")
-        await self.write("nan")
         await self.write("1,5")
-        await self.write("-1")
-        await self.write("0,5")
+        self.assertIn("numero intero", self.shown())
+        await self.write("3")
+        await self.write("0.5")
+        self.assertIn("numero intero", self.shown())
+        await self.write("1")
         product = database.get_product_by_id(1, 2)
-        self.assertEqual((product["quantita"], product["soglia_minima"]), (1.5, 0.5))
+        self.assertEqual((product["quantita"], product["soglia_minima"]), (3, 1))
 
     # 4. Conferma prima di eliminare
 
@@ -253,15 +255,15 @@ class BotTest(unittest.IsolatedAsyncioTestCase):
         self.assertIn("act_qty_1", self.buttons())
         await self.tap("act_qty_1")
         self.assertIn("Latte", self.shown())
-        await self.write("-4")
-        self.assertIn("da 0 in su", self.shown())
+        await self.write("2,5")
+        self.assertIn("numero intero", self.shown())
         self.assertEqual(database.get_product_by_id(1, 1)["quantita"], 2)
-        await self.write("12,5")
-        self.assertIn("Quantità: **12.5**", self.shown())
-        self.assertEqual(database.get_product_by_id(1, 1)["quantita"], 12.5)
+        await self.write("12")
+        self.assertIn("Quantità: **12**", self.shown())
+        self.assertEqual(database.get_product_by_id(1, 1)["quantita"], 12)
 
         await self.tap("act_stock_plus_1")
-        self.assertEqual(database.get_product_by_id(1, 1)["quantita"], 13.5)
+        self.assertEqual(database.get_product_by_id(1, 1)["quantita"], 13)
 
     async def test_cancel_typed_quantity(self):
         await self.tap("mod_start")
