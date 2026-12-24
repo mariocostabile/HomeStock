@@ -14,6 +14,7 @@ from telegram import CallbackQuery, Chat, Message, MessageEntity, Update, User
 from telegram.ext import Application
 from telegram.request import BaseRequest
 
+import constants
 import database
 import utils
 
@@ -384,6 +385,56 @@ class BotTest(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(FakeTelegram.calls, [])
         await self.write("/help", chat=Chat(-100, "supergroup"))
         self.assertIn("Come funziona", self.shown())
+
+    # Limiti
+
+    async def test_product_limit(self):
+        with mock.patch.object(constants, "MAX_PRODUCTS", 2):
+            await self.tap("add_prod_start")
+            await self.tap("sel_cat_1")
+            for text in ("Pane", "1", "1"):
+                await self.write(text)
+            self.assertEqual(len(database.get_products(1)), 2)
+            await self.tap("add_prod_start")
+            self.assertIn("massimo di 2 prodotti", self.shown())
+            await self.write("Uova")
+            self.assertEqual(len(database.get_products(1)), 2)
+
+    async def test_category_limit(self):
+        with mock.patch.object(constants, "MAX_CATEGORIES", 2):
+            await self.tap("add_cat")
+            await self.write("Bagno")
+            self.assertEqual(len(database.get_categories(1)), 2)
+            await self.tap("add_cat")
+            self.assertIn("massimo di 2 categorie", self.shown())
+            await self.write("Cantina")
+            self.assertEqual(len(database.get_categories(1)), 2)
+
+    async def test_long_names_are_asked_again(self):
+        self.assertEqual(constants.MAX_NAME_LENGTH, 50)
+        longest, too_long = "a" * 50, "b" * 51
+
+        await self.tap("add_cat")
+        await self.write(too_long)
+        self.assertIn("massimo 50 lettere", self.shown())
+        await self.write(longest)
+        self.assertEqual([c["nome"] for c in database.get_categories(1)], ["Cucina", longest])
+
+        await self.tap("edit_cat_list")
+        await self.tap("sel_edit_cat_1")
+        await self.tap("act_cat_rename")
+        await self.write(too_long)
+        self.assertIn("massimo 50 lettere", self.shown())
+        await self.write("Dispensa")
+        self.assertEqual(database.get_category_by_id(1, 1)["nome"], "Dispensa")
+
+        await self.tap("add_prod_start")
+        await self.tap("sel_cat_1")
+        await self.write(too_long)
+        self.assertIn("massimo 50 lettere", self.shown())
+        for text in (longest, "1", "1"):
+            await self.write(text)
+        self.assertEqual(database.get_product_by_id(1, 2)["nome"], longest)
 
 
 if __name__ == "__main__":

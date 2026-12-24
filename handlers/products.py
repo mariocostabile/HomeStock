@@ -121,6 +121,12 @@ async def step_1_ask_category(update: Update, context: ContextTypes.DEFAULT_TYPE
                                       reply_markup=utils.create_smart_grid(buttons, back_button_data='main_menu'))
         return ConversationHandler.END
 
+    if len(database.get_products(owner_id)) >= constants.MAX_PRODUCTS:
+        await query.edit_message_text(
+            f"⚠️ Questo inventario ha raggiunto il massimo di {constants.MAX_PRODUCTS} prodotti.\n"
+            "Eliminane qualcuno per aggiungerne altri.", reply_markup=utils.get_main_menu_keyboard())
+        return ConversationHandler.END
+
     buttons = []
     for cat in categorie:
         buttons.append(InlineKeyboardButton(cat['nome'], callback_data=f"sel_cat_{cat['id']}"))
@@ -146,6 +152,8 @@ async def step_2_ask_name(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 async def step_3_ask_qty(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if update.message:
+        if await utils.reject_long_name(update.message, back_button_data='back_to_step_1'):
+            return constants.NOME_PRODOTTO
         context.user_data['temp_nome'] = update.message.text
         keyboard = [[InlineKeyboardButton("🔙 Indietro", callback_data='back_to_step_2')]]
         await update.message.reply_text(
