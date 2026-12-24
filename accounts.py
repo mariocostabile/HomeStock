@@ -205,6 +205,17 @@ def delete_session(token):
     conn.close()
 
 
+def renew_session(token):
+    """Chi usa la web app non deve rientrare ogni mese. True se la scadenza è stata spostata, al massimo ogni giorno"""
+    now = int(time.time())
+    conn = database.get_connection()
+    curs = conn.execute("UPDATE web_sessions SET expires = ? WHERE token = ? AND expires > ? AND expires < ?",
+                        (now + SESSION_SECONDS, _token_hash(token), now, now + SESSION_SECONDS - 24 * 60 * 60))
+    conn.commit()
+    conn.close()
+    return curs.rowcount > 0
+
+
 def has_account(user_id):
     conn = database.get_connection()
     row = conn.execute("SELECT 1 FROM web_accounts WHERE user_id = ?", (user_id,)).fetchone()

@@ -22,6 +22,10 @@ HomeStock supporta nativamente i gruppi Telegram.
 * **Uso Condiviso:** Aggiungi il bot a un gruppo (es. "Coinquilini" o "Famiglia"). L'inventario sarà automaticamente condiviso tra tutti i membri del gruppo. Chiunque nel gruppo può aggiungere, modificare o visualizzare gli stessi prodotti.
 * **Sul web:** Con la web app attiva, rendi il bot amministratore del gruppo e scrivi `/webapp` nel gruppo. Entra solo chi ne fa parte: lo verifica il bot con Telegram.
 
+### Web App
+* **Tablet in cucina:** Modalità per uno schermo fisso, soprattutto in orizzontale: bottoni grandi, tutti i comandi, tastierino numerico, schermo sempre acceso e dati che si aggiornano da soli. Si attiva dal menu e vale solo per quel dispositivo.
+* **Personalizzazione:** Sette stili (Classico, Fumetto, Neon, Barattoli, Fumetto + barattoli, Caramella, Calamite), uno per il giorno e uno per la sera, ognuno con i suoi suoni, che si possono spegnere.
+
 ## Architettura Tecnica
 
 Il progetto segue una struttura modulare per garantire manutenibilità e scalabilità:

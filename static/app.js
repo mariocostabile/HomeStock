@@ -1,6 +1,8 @@
 const $ = id => document.getElementById(id);
 const base = document.currentScript.src;
 const MAX = 9999;
+const FOLLOW = 5000;       // ogni quanto si aggiorna il tablet in cucina
+const IDLE = 2 * 60 * 1000;  // dopo quanto torna ai prodotti
 
 // --- ACCESSO ---
 
@@ -15,6 +17,7 @@ function show(view, message = "") {
     $("title").textContent = document.title = "HomeStock";
     $("back").hidden = $("where").hidden = $("logout").hidden = true;
   }
+  $("rail").hidden = view !== "home" || !look.kitchen;
   say(message, true);
 }
 
@@ -72,6 +75,7 @@ let state = null;      // inventario mandato dal server. state.group dice di chi
 let origin = "";       // elenco da cui si è aperto un prodotto, per tornarci
 let notice = "";       // messaggio da mostrare nella prossima schermata
 let waiting = 0;       // modifiche non ancora confermate dal server
+let changes = 0;       // modifiche fatte da quando si è aperta la pagina
 let queue = Promise.resolve();
 
 // L'ultimo inventario aperto, per ritrovarlo dopo l'accesso o riaprendo l'app
@@ -125,9 +129,12 @@ function openInventory(group) {
 function act(path, data) {
   say("");
   waiting++;
+  changes++;
   const group = state.group;
   const result = queue.then(() => call(path, data, group)).then(async result => {
     waiting--;
+    if (result.error) play("no");
+    else if (path !== "product/step") play("ok");
     if (result.status === 401) show("login", result.error);
     else if (result.error) {
       await load();
@@ -161,22 +168,37 @@ const button = (text, onclick, className = "") => el("button", { type: "button",
 const link = (text, href, className = "") => el("a", { href, className: "button " + className }, text);
 const list = rows => el("ul", { className: "list" }, rows.map(row => el("li", {}, row)));
 
-function row(icon, name, value, href, label = "") {
+function row(icon, name, value, href, label = "", className = "") {
   const mark = el("span", {}, icon);
   mark.setAttribute("role", "img");
   mark.setAttribute("aria-label", label);
   if (!label) mark.setAttribute("aria-hidden", "true");
-  return el("a", { href }, mark, el("span", { className: "name" }, name), el("span", { className: "value" }, value));
+  return el("a", { href, className }, mark, el("span", { className: "name" }, name), el("span", { className: "value" }, value));
 }
 
 function status({ quantity, minimum }) {
-  if (quantity < minimum) return ["🔴", "Da comprare"];
-  if (quantity === minimum) return ["🟡", "Al minimo"];
-  return ["🟢", "Ne hai abbastanza"];
+  if (quantity < minimum) return ["🔴", "Da comprare", "low"];
+  if (quantity === minimum) return ["🟡", "Al minimo", "edge"];
+  return ["🟢", "Ne hai abbastanza", "full"];
 }
 
-const productRow = product => row(status(product)[0], product.name, `${product.quantity} (Min: ${product.minimum})`,
-  "#/product/" + product.id, status(product)[1]);
+// Quanto è piena la barra: a metà si è al minimo, piena con il doppio. Mai del tutto vuota, così il rosso si vede
+const level = ({ quantity, minimum }) => minimum ? Math.min(Math.max(quantity / (2 * minimum), .06), 1) : quantity ? 1 : .06;
+
+function fill(product) {
+  const node = el("span", { className: "fill" });
+  node.setAttribute("aria-hidden", "true");
+  node.style.setProperty("--level", level(product));
+  return node;
+}
+
+function productRow(product) {
+  const node = row(status(product)[0], product.name, `${product.quantity} (Min: ${product.minimum})`,
+  "#/product/" + product.id, ...status(product).slice(1));
+  node.prepend(fill(product));
+  node.dataset.key = product.id;
+  return node;
+}
 
 const field = (label, props) => el("label", {}, label, el("input", { autocomplete: "off", required: true, ...props }));
 const nameField = (label, value = "") => field(label, { id: "name", name: "name", maxLength: 50, defaultValue: value });
@@ -195,8 +217,39 @@ function form(label, fields, send) {
   return node;
 }
 
+// Nella modalità Tablet in cucina i numeri hanno − e + anche nei moduli, per non aprire la tastiera
+function countField(label, name) {
+  const node = numberField(label, name);
+  if (!look.kitchen) return node;
+  const input = node.querySelector("input");
+  input.setAttribute("aria-label", label);
+  const change = (text, title, delta) => {
+    const node = button(text, () => {
+      input.value = Math.min(Math.max((Number(input.value) || 0) + delta, 0), MAX);
+      play(delta > 0 ? "more" : "less");
+    });
+    node.setAttribute("aria-label", `${label}: ${title}`);
+    return node;
+  };
+  return el("div", { className: "stepper" }, label,
+    el("div", {}, change("−", "uno in meno", -1), input, change("+", "uno in più", 1)));
+}
+
+function stepButton(product, name, label, delta, id) {
+  const node = button(delta > 0 ? "+" : "−", () => {
+    if (typing()) document.activeElement.blur();  // prima si salva il numero che si stava scrivendo
+    const current = find("products", product.id);
+    current[name] = Math.min(Math.max(current[name] + delta, 0), MAX);
+    play(delta > 0 ? "more" : "less");
+    render();
+    act("product/step", { id: String(product.id), field: name, step: String(delta) });
+  }, delta > 0 ? "more" : "less");
+  node.id = id;
+  node.setAttribute("aria-label", `${label}: uno in ${delta > 0 ? "più" : "meno"}`);
+  return node;
+}
+
 function stepper(product, name, label) {
-  const send = (path, data) => act(path, { id: String(product.id), field: name, ...data });
   const input = el("input", { id: name, inputMode: "numeric", autocomplete: "off", maxLength: 4, value: product[name] });
   input.setAttribute("aria-label", label);
   input.addEventListener("focus", () => input.select());
@@ -204,23 +257,12 @@ function stepper(product, name, label) {
   input.addEventListener("change", () => {
     const value = input.value.trim();
     if (/^[0-9]{1,4}$/.test(value)) find("products", product.id)[name] = Number(value);
-    send("product/set", { value });
+    act("product/set", { id: String(product.id), field: name, value });
   });
-  const step = delta => {
-    if (typing()) document.activeElement.blur();  // prima si salva il numero che si stava scrivendo
-    const current = find("products", product.id);
-    current[name] = Math.min(Math.max(current[name] + delta, 0), MAX);
-    render();
-    send("product/step", { step: String(delta) });
-  };
-  const change = (text, id, title, delta) => {
-    const node = button(text, () => step(delta));
-    node.id = id;
-    node.setAttribute("aria-label", title);
-    return node;
-  };
   return el("div", { className: "stepper" }, label, el("div", {},
-    change("−", name + "-less", `${label}: uno in meno`, -1), input, change("+", name + "-more", `${label}: uno in più`, 1)));
+    stepButton(product, name, label, -1, name + "-less"),
+    look.kitchen ? padLink(product, name, label) : input,
+    stepButton(product, name, label, 1, name + "-more")));
 }
 
 function sendButtons(name) {
@@ -251,6 +293,7 @@ const find = (kind, id) => state[kind].find(item => String(item.id) === String(i
 const inCategory = id => state.products.filter(product => String(product.category ?? "none") === String(id));
 
 function products(id) {
+  if (look.kitchen && (state.categories.length || state.products.length)) return board(id);
   if (!state.categories.length && !state.products.length) {
     return ["Gestisci Prodotti", "#/", el("p", {}, 'Per iniziare crea una categoria, ad esempio "Frigo" o "Bagno".'),
       link("➕ Nuova categoria", "#/categories", "main")];
@@ -276,8 +319,8 @@ function add(id) {
   const choice = el("select", { name: "category" }, state.categories.map(category =>
     el("option", { value: category.id, defaultSelected: String(category.id) === id }, category.name)));
   return ["Aggiungi prodotto", "#/products" + (id ? "/" + id : ""),
-    form("Aggiungi", [nameField("Nome"), el("label", {}, "Categoria", choice), numberField("Quantità", "quantity"),
-      numberField("Minimo da tenere in casa", "minimum")], async data => {
+    form("Aggiungi", [nameField("Nome"), el("label", {}, "Categoria", choice), countField("Quantità", "quantity"),
+      countField("Minimo da tenere in casa", "minimum")], async data => {
       if (await act("product/add", data)) go("#/products/" + data.category, `✅ ${data.name.trim()} aggiunto.`);
     })];
 }
@@ -298,6 +341,7 @@ function product(id, action) {
           if (await act("product/move", { id, category: String(category.id) })) go(here, `✅ Spostato in ${category.name}.`);
         })), link("Annulla", here)];
   }
+  if (["quantity", "minimum"].includes(action)) return keypad(item, action, ["", "#/"].includes(previous) ? "#/products" : previous);
   const back = origin || "#/products/" + (item.category ?? "none");
   if (action === "delete") {
     return [`Eliminare ${item.name}?`, here, link("Annulla", here), button("🗑️ Sì, elimina", async () => {
@@ -305,13 +349,14 @@ function product(id, action) {
     }, "danger")];
   }
   const category = find("categories", item.category);
-  const [icon, label] = status(item);
+  const [icon, label, amount] = status(item);
   return [item.name, back, el("p", {}, `${icon} ${label}`, el("br"),
     el("span", { className: "soft" }, category ? "📂 " + category.name : "⚠️ Senza Categoria")),
-    stepper(item, "quantity", "Quantità"), stepper(item, "minimum", "Minimo"),
-    link("✏️ Rinomina", here + "/rename"),
-    state.categories.some(({ id }) => id !== item.category) ? link("📂 Sposta in Categoria", here + "/move") : null,
-    link("🗑️ Elimina Prodotto", here + "/delete", "danger")];
+    el("div", { className: "bar " + amount }, fill(item)),
+    el("div", { className: "pair" }, stepper(item, "quantity", "Quantità"), stepper(item, "minimum", "Minimo")),
+    el("div", { className: "actions" }, link("✏️ Rinomina", here + "/rename"),
+      state.categories.some(({ id }) => id !== item.category) ? link("📂 Sposta in Categoria", here + "/move") : null,
+      link("🗑️ Elimina Prodotto", here + "/delete", "danger"))];
 }
 
 function categories() {
@@ -347,6 +392,12 @@ function shopping() {
   origin = location.hash;
   const low = state.products.filter(({ quantity, minimum }) => quantity < minimum);
   const edge = state.products.filter(({ quantity, minimum }) => quantity === minimum);
+  if (look.kitchen) {
+    // Chi viene rifornito resta al suo posto finché si è qui: se sparisse, il tocco dopo finirebbe su un altro prodotto
+    for (const { id } of [...low, ...edge]) listed.add(id);
+    const items = [...listed].map(id => find("products", id)).filter(Boolean);
+    if (items.length) return ["Lista della Spesa", "#/", cards(items), sendButtons("shopping")];
+  }
   if (!low.length && !edge.length) return ["Lista della Spesa", "#/", el("p", {}, "🎉 Ottimo! Hai tutto quello che ti serve.")];
   return ["Lista della Spesa", "#/",
     low.length ? [el("h2", {}, "🔴 Da comprare"), list(low.map(productRow))] : null,
@@ -359,22 +410,151 @@ let searched = "";
 function inventory() {
   origin = location.hash;
   if (!state.products.length) return ["Inventario Completo", "#/", el("p", {}, "📦 Nessun prodotto trovato. Inizia ad aggiungere qualcosa!")];
-  const results = el("div");
-  const fill = () => {
+  const results = el("div", { id: "results" });
+  const show = look.kitchen ? cards : found => list(found.map(productRow));
+  const search = field("Cerca", { id: "search", type: "search", value: searched, required: false });
+  const update = target => {
     const matches = ({ name }) => name.toLowerCase().includes(searched.trim().toLowerCase());
     const groups = [{ id: "none", name: "Senza Categoria" }, ...state.categories]
       .map(({ id, name }) => [name, inCategory(id).filter(matches)]).filter(([, found]) => found.length);
-    results.replaceChildren(...groups.length
-      ? groups.flatMap(([name, found]) => [el("h2", {}, "📂 " + name), list(found.map(productRow))])
+    target.replaceChildren(...groups.length
+      ? groups.flatMap(([name, found]) => [el("h2", {}, "📂 " + name), show(found)])
       : [el("p", { className: "soft" }, "Nessun prodotto trovato.")]);
   };
-  const search = field("Cerca", { id: "search", type: "search", value: searched, required: false });
-  search.addEventListener("input", event => { searched = event.target.value; fill(); });
-  fill();
+  search.addEventListener("input", event => { searched = event.target.value; update($("results")); });
+  update(results);
   return ["Inventario Completo", "#/", search, results, sendButtons("inventory")];
 }
 
+// --- TABLET IN CUCINA ---
+// Uno schermo fisso: tutti i prodotti a portata di dito e gli stessi comandi della modalità normale
+
+let previous = "";           // schermata da cui si arriva
+const listed = new Set();    // prodotti mostrati nella lista della spesa da quando la si è aperta
+
+function padLink(product, name, label, ...more) {
+  const node = el("a", { href: `#/product/${product.id}/${name}`, className: "number" }, String(product[name]), ...more);
+  node.setAttribute("aria-label", `${label}: ${product[name]}. Tocca per scriverla`);
+  return node;
+}
+
+function card(product) {
+  const [, label, state] = status(product);
+  const node = el("li", { className: "card " + state }, fill(product),
+    el("a", { href: "#/product/" + product.id, className: "name" }, el("span", {}, product.name), el("small", {}, label)),
+    padLink(product, "quantity", `${product.name}, quantità`, el("small", {}, `min ${product.minimum}`)),
+    stepButton(product, "quantity", product.name, 1, "more-" + product.id),
+    stepButton(product, "quantity", product.name, -1, "less-" + product.id));
+  node.dataset.key = product.id;
+  return node;
+}
+
+const cards = items => el("ul", { className: "cards" }, items.map(card));
+
+function board(id) {
+  const items = id ? inCategory(id) : state.products;
+  if (id && id !== "none" && !find("categories", id)) return null;
+  origin = "#/products" + (id ? "/" + id : "");
+  const chip = (text, href, className = "") => {
+    const node = link(text, href, className);
+    if (href === origin) node.setAttribute("aria-current", "true");
+    return node;
+  };
+  return ["Prodotti", "", el("div", { className: "chips" },
+    state.categories.length ? chip("➕ Nuovo", "#/add" + (id && id !== "none" ? "/" + id : ""), "main") : null,
+    chip("🔍 Cerca", "#/inventory"), chip("Tutto", "#/products"),
+    inCategory("none").length ? chip("⚠️ Senza Categoria", "#/products/none") : null,
+    state.categories.map(({ id, name }) => chip(name, "#/products/" + id))),
+    items.length ? cards(items) : el("p", { className: "soft" }, "Nessun prodotto.")];
+}
+
+function keypad(product, name, back) {
+  const label = name === "quantity" ? "quantità" : "minimo";
+  // inputMode none: si può usare una tastiera vera, ma quella del tablet non copre lo schermo
+  const input = el("input", { id: "typed", inputMode: "none", autocomplete: "off", maxLength: 4, placeholder: product[name] });
+  input.setAttribute("aria-label", `${product.name}, ${label}`);
+  const key = (text, onclick) => button(text, () => { onclick(); play("more"); });
+  const erase = key("⌫", () => { input.value = input.value.slice(0, -1); });
+  erase.setAttribute("aria-label", "Cancella l'ultima cifra");
+  const node = form("OK", [], async () => {
+    const value = input.value.trim();
+    if (!value || await act("product/set", { id: String(product.id), field: name, value })) go(back);
+  });
+  const digit = number => key(String(number), () => { input.value = (input.value + number).slice(0, 4); });
+  node.className = "keypad";
+  node.prepend(input, ...[1, 2, 3, 4, 5, 6, 7, 8, 9].map(digit), erase, digit(0));
+  return [`${product.name}: ${label}`, back, node];
+}
+
+function more() {
+  origin = "";
+  return ["Altro", "", state.groups.length ? inventoryChoice() : null, settings(),
+    el("div", { className: "actions" }, sendButtons("inventory")), installButton()];
+}
+
+// --- PERSONALIZZAZIONE ---
+
+// Disegni fissi, scritti qui: è l'unico HTML inserito come tale
+const ICONS = {
+  sun: '<circle cx="12" cy="12" r="4.5" fill="currentColor" stroke="none"/><path d="M12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.3 5.3l1.4 1.4M17.3 17.3l1.4 1.4M5.3 18.7l1.4-1.4M17.3 6.7l1.4-1.4"/>',
+  moon: '<path d="M20 14.5A8.5 8.5 0 0 1 9.5 4 8.5 8.5 0 1 0 20 14.5z" fill="currentColor" stroke="none"/>',
+  phone: '<rect x="6.5" y="2.5" width="11" height="19" rx="2.6"/><path d="M10.8 18.2h2.4"/>',
+  tablet: '<rect x="2.5" y="5" width="19" height="13" rx="2.4"/><path d="M9 21.3h6"/>',
+  sound: '<path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5z" fill="currentColor"/><path d="M15.5 9a4.2 4.2 0 0 1 0 6M18.2 6.5a7.8 7.8 0 0 1 0 11"/>',
+  mute: '<path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5z" fill="currentColor"/><path d="M16 9.5l5 5M21 9.5l-5 5"/>',
+};
+
+// Interruttore: l'icona nel pallino cambia insieme allo stato
+function toggle(id, label, detail, on, [offIcon, onIcon], change) {
+  const knob = el("span", { className: "knob" });
+  knob.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true">${ICONS[on ? onIcon : offIcon]}</svg>`;
+  const node = el("button", { type: "button", id, className: "toggle", onclick: () => change(!on) },
+    el("span", {}, label, el("small", {}, detail)), el("span", { className: "track" }, knob));
+  node.setAttribute("role", "switch");
+  node.setAttribute("aria-checked", String(on));
+  return node;
+}
+
+function change(changes) {
+  setLook(changes);
+  play("ok");
+  render();
+}
+
+function settings() {
+  return el("div", { className: "settings" },
+    toggle("dark", "Aspetto", `${isDark() ? "Sera" : "Giorno"}: ${STYLES[styleName()]}`, isDark(), ["sun", "moon"],
+      dark => change({ dark })),
+    toggle("kitchen", look.kitchen ? "Tablet in cucina" : "Modalità normale",
+      look.kitchen ? "Schermo fisso, in orizzontale" : "Tocca per usarlo come tablet fisso in cucina", look.kitchen,
+      ["phone", "tablet"], kitchen => {
+        setLook({ kitchen });
+        play("ok");
+        keepAwake();
+        show("home");
+        go("#/");
+      }),
+    link("🎨 Personalizzazione", "#/style"));
+}
+
+function style() {
+  const choice = (label, moment) => el("section", {}, el("h2", {}, label), el("div", { className: "styles" },
+    Object.entries(STYLES).map(([name, title]) => {
+      const node = button(title, () => change({ [moment]: name, dark: moment === "night" }), "swatch");
+      node.id = `${moment}-${name}`;
+      node.dataset.style = name;
+      node.toggleAttribute("data-dark", moment === "night");
+      node.setAttribute("aria-pressed", String(look[moment] === name));
+      return node;
+    })));
+  return ["Personalizzazione", look.kitchen ? "#/more" : "#/", choice("☀️ Stile di giorno", "day"),
+    choice("🌙 Stile di sera", "night"), el("div", { className: "settings" },
+      toggle("sound", "Suoni", look.sound ? "Uno diverso per ogni stile" : "Spenti", look.sound, ["mute", "sound"],
+        sound => change({ sound })))];
+}
+
 function menu() {
+  if (look.kitchen) return products();
   origin = "";
   searched = "";
   const tile = (icon, text, href) => {
@@ -387,12 +567,7 @@ function menu() {
     tile("🚨", "Lista Spesa", "#/shopping"), tile("📋", "Inventario", "#/inventory")),
     el("p", { className: "soft" }, state.group === null ? "Il tuo inventario personale. ID " + state.id
       : "Inventario del gruppo: lo vedono e lo modificano tutti i membri."),
-    installer ? button("📲 Installa HomeStock", async () => {
-      installer.prompt();
-      await installer.userChoice;
-      installer = null;  // il browser permette di chiederlo una volta sola
-      refresh();
-    }) : null];
+    settings(), installButton()];
 }
 
 function inventoryChoice() {
@@ -408,29 +583,83 @@ function inventoryChoice() {
 
 // Il browser avvisa se HomeStock si può installare come applicazione
 let installer = null;
+const installButton = () => installer && button("📲 Installa HomeStock", async () => {
+  installer.prompt();
+  await installer.userChoice;
+  installer = null;  // il browser permette di chiederlo una volta sola
+  refresh();
+});
 addEventListener("beforeinstallprompt", event => {
   event.preventDefault();
   installer = event;
   if (state) refresh();
 });
 
-const screens = { products, add, product, categories, category, shopping, inventory };
+const screens = { products, add, product, categories, category, shopping, inventory, more, style };
+const sections = { shopping: "shopping", categories: "categories", category: "categories", more: "more", style: "more" };
+
+// --- ANIMAZIONI ---
+// Un nodo sostituito non si può animare: se la schermata è la stessa si aggiorna solo ciò che è cambiato
+
+const still = matchMedia("(prefers-reduced-motion: reduce)");
+const move = (node, from, duration) => still.matches || node.animate([from, {}], { duration, easing: "cubic-bezier(.3, 1.6, .5, 1)" });
+
+// I campi si sostituiscono sempre: hanno un valore e delle funzioni collegate che non si possono copiare
+const alike = (from, to) => from.nodeName === to.nodeName && from.dataset?.key === to.dataset?.key &&
+  !(to instanceof Element && to.matches("form, label, input, select"));
+
+function morph(parent, nodes) {
+  nodes.forEach((to, i) => {
+    const from = parent.childNodes[i];
+    if (!from) return parent.append(to);
+    if (!alike(from, to)) return from.replaceWith(to);
+    if (to.nodeType === Node.TEXT_NODE) {
+      if (from.data === to.data) return;
+      from.data = to.data;
+      return move(parent, { transform: "scale(1.3)" }, 300);
+    }
+    for (const { name } of [...from.attributes]) if (!to.hasAttribute(name)) from.removeAttribute(name);
+    for (const { name, value } of to.attributes) {
+      if (name === "style") from.style.cssText = to.style.cssText;  // come attributo lo vieterebbe la CSP
+      else if (from.getAttribute(name) !== value) from.setAttribute(name, value);
+    }
+    from.onclick = to.onclick;
+    morph(from, [...to.childNodes]);
+  });
+  while (parent.childNodes.length > nodes.length) parent.lastChild.remove();
+}
+
+let drawn = "";  // schermata disegnata
 
 function render() {
   const [, name, id, action] = location.hash.split("/");
   const screen = Object.hasOwn(screens, name ?? "") ? screens[name](id, action) : menu();
   if (!screen) return go("#/", notice);
-  const [title, back, ...content] = screen;
+  let [title, back, ...content] = screen;
+  if (look.kitchen && back === "#/") back = "";  // ci sono già i bottoni delle sezioni
   const focused = $("home").contains(document.activeElement) ? document.activeElement.id : "";
   $("title").textContent = title;
   document.title = back ? `${title} · HomeStock` : title;
   $("back").hidden = !back;
   $("back").href = back;
-  // Nel menu lo dice già la scelta dell'inventario
-  $("where").hidden = !back || state.group === null;
+  // Nel menu e in Altro lo dice già la scelta dell'inventario
+  const choosing = look.kitchen ? name === "more" : !back;
+  $("where").hidden = choosing || state.group === null;
   $("where").textContent = "👥 " + (state.groups.find(({ id }) => id === state.group)?.title ?? "Gruppo");
-  $("logout").hidden = Boolean(back);
-  $("home").replaceChildren(...content.flat(Infinity).filter(node => node !== null));
+  $("logout").hidden = !choosing;
+  for (const section of $("rail").children) {
+    if (section.hash === "#/" + (sections[name] ?? "products")) section.setAttribute("aria-current", "true");
+    else section.removeAttribute("aria-current");
+  }
+  const nodes = content.flat(Infinity).filter(node => node !== null);
+  const wanted = location.hash + look.kitchen;
+  if (drawn === wanted) {
+    morph($("home"), nodes);
+  } else {
+    drawn = wanted;
+    $("home").replaceChildren(...nodes);
+    move($("home"), { opacity: 0, transform: "translateY(14px)" }, 260);
+  }
   if (focused) $(focused)?.focus({ preventScroll: true });
 }
 
@@ -444,8 +673,12 @@ function groupLink() {
   return true;
 }
 
+let current = location.hash;
+
 function navigate() {
   if (groupLink() || !state || $("home").hidden) return;
+  if (location.hash !== current) [previous, current] = [current, location.hash];
+  listed.clear();
   render();
   say(notice);
   notice = "";
@@ -472,8 +705,41 @@ addEventListener("pointerdown", () => { held = true; });
 for (const event of ["pointerup", "pointercancel"]) addEventListener(event, () => { setTimeout(() => { held = false; }); later(); });
 $("home").addEventListener("focusout", later);
 
+// Il tablet in cucina resta acceso, si aggiorna da solo e, se nessuno lo tocca, torna ai prodotti
+let touched = Date.now();
+for (const event of ["pointerdown", "keydown", "input"]) addEventListener(event, () => { touched = Date.now(); });
+
+async function keepAwake() {
+  if (!look.kitchen || document.hidden) return;
+  try {
+    await navigator.wakeLock.request("screen");
+  } catch { /* non disponibile o batteria scarica: decide il dispositivo */ }
+}
+
+let offline = false;
+
+async function follow() {
+  if (!look.kitchen || !state || document.hidden || $("home").hidden || waiting) return;
+  if (Date.now() - touched > IDLE && !["", "#/", "#/products"].includes(location.hash)) return go("#/products");
+  const before = changes, group = state.group;
+  const result = await call("inventory");
+  if (before !== changes || state?.group !== group) return;  // risposta più vecchia di ciò che si vede
+  if ([401, 403].includes(result.status)) return load();
+  if (result.error) {
+    offline = true;
+    return say(result.error, true);
+  }
+  if (offline) say("");
+  offline = false;
+  if (JSON.stringify(result) === JSON.stringify(state)) return;
+  state = result;
+  refresh();
+}
+setInterval(follow, FOLLOW);
+
 // Tornando alla pagina si vedono anche le modifiche fatte dal bot
 document.addEventListener("visibilitychange", () => {
+  keepAwake();
   if (!document.hidden && state && !$("home").hidden && !waiting) load();
 });
 
@@ -493,6 +759,7 @@ $("logout").addEventListener("click", async () => {
   state = null;
   remember(null);
   $("home").replaceChildren();
+  drawn = "";
   show("login");
 });
 
@@ -502,4 +769,5 @@ if (token) {
 } else {
   groupLink();
   load();
+  keepAwake();
 }
