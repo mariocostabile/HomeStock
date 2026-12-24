@@ -954,6 +954,20 @@ class BotTest(unittest.IsolatedAsyncioTestCase):
         await self.moved("my_chat_member", me, self.GROUP, ChatMemberMember(me))
         self.assertFalse(accounts.has_group(-100))
         self.assertFalse(accounts.check_member(-100, 11))
+        self.assertIn("non è più aperto sul web", self.shown())
+
+        # Gruppo già chiuso sul web: nessun altro avviso
+        FakeTelegram.calls.clear()
+        await self.moved("my_chat_member", me, self.GROUP, ChatMemberMember(me))
+        self.assertEqual(FakeTelegram.calls, [])
+
+    async def test_removed_bot_closes_the_group_without_writing(self):
+        await self.open_group()
+        FakeTelegram.calls.clear()
+        me = User(1, "Bot", True)
+        await self.moved("my_chat_member", me, self.GROUP, ChatMemberLeft(me))
+        self.assertFalse(accounts.has_group(-100))
+        self.assertEqual(FakeTelegram.calls, [])
 
     async def test_web_access_follows_the_group(self):
         await self.open_group()
