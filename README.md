@@ -20,6 +20,7 @@ HomeStock è un bot Telegram progettato per semplificare la gestione dell'invent
 HomeStock supporta nativamente i gruppi Telegram.
 * **Uso Privato:** Se scrivi al bot in privato, gestisci il tuo inventario personale.
 * **Uso Condiviso:** Aggiungi il bot a un gruppo (es. "Coinquilini" o "Famiglia"). L'inventario sarà automaticamente condiviso tra tutti i membri del gruppo. Chiunque nel gruppo può aggiungere, modificare o visualizzare gli stessi prodotti.
+* **Sul web:** Con la web app attiva, rendi il bot amministratore del gruppo e scrivi `/webapp` nel gruppo. Entra solo chi ne fa parte: lo verifica il bot con Telegram.
 
 ## Architettura Tecnica
 

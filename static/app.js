@@ -13,14 +13,15 @@ function show(view, message = "") {
   for (const id of ["login", "choose", "home"]) $(id).hidden = id !== view;
   if (view !== "home") {
     $("title").textContent = document.title = "HomeStock";
-    $("back").hidden = $("logout").hidden = true;
+    $("back").hidden = $("where").hidden = $("logout").hidden = true;
   }
   say(message, true);
 }
 
-async function call(path, data) {
+// group: ID del gruppo, null per l'inventario personale
+async function call(path, data, group = state?.group ?? null) {
   try {
-    const response = await fetch(new URL("api/" + path, base), data && {
+    const response = await fetch(new URL("api/" + path + (group === null ? "" : "?group=" + group), base), data && {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(data),
@@ -67,15 +68,32 @@ $("choose").addEventListener("input", () => {
 
 // --- DATI ---
 
-let state = null;      // inventario mandato dal server
+let state = null;      // inventario mandato dal server. state.group dice di chi è
 let origin = "";       // elenco da cui si è aperto un prodotto, per tornarci
 let notice = "";       // messaggio da mostrare nella prossima schermata
 let waiting = 0;       // modifiche non ancora confermate dal server
 let queue = Promise.resolve();
 
+// L'ultimo inventario aperto, per ritrovarlo dopo l'accesso o riaprendo l'app
+const saved = () => localStorage.getItem("group");
+const remember = group => group === null ? localStorage.removeItem("group") : localStorage.setItem("group", group);
+
 async function load() {
-  const result = await call("inventory");
+  const before = state?.group;
+  const group = state ? state.group : saved();
+  if (!state && group !== null) say("Apro l'inventario del gruppo…");
+  const result = await call("inventory", undefined, group);
   if (result.status === 401) return show("login");
+  if (state?.group !== before) return;  // nel frattempo si è aperto un altro inventario
+  if (result.error && group !== null && (!state || result.status === 403)) {
+    if (result.status === 403) remember(null);
+    const own = await call("inventory", undefined, null);
+    if (!own.error) {
+      state = own;
+      show("home");
+      return go("#/", result.error);
+    }
+  }
   if (result.error) return state ? say(result.error, true) : show("", result.error);
   if (waiting) return;
   state = result;
@@ -87,17 +105,34 @@ async function load() {
   }
 }
 
+// In coda dopo le modifiche in corso, che riguardano l'inventario di prima
+function openInventory(group) {
+  say("Apro l'inventario…");
+  queue = queue.then(async () => {
+    const result = await call("inventory", undefined, group);
+    if (result.status === 401) return show("login", result.error);
+    if (result.error) {
+      render();
+      return say(result.error, true);
+    }
+    remember(group);
+    state = result;
+    go("#/");
+  });
+}
+
 // Le modifiche partono una alla volta, nell'ordine in cui si toccano i bottoni
 function act(path, data) {
   say("");
   waiting++;
-  const result = queue.then(() => call(path, data)).then(async result => {
+  const group = state.group;
+  const result = queue.then(() => call(path, data, group)).then(async result => {
     waiting--;
     if (result.status === 401) show("login", result.error);
     else if (result.error) {
       await load();
       say(result.error, true);
-    } else if (!waiting) {
+    } else if (!waiting && result.group === state?.group) {
       state = result;
       setTimeout(refresh);  // dopo l'eventuale go() di chi ha chiamato: la schermata attuale può non esistere più
     }
@@ -203,7 +238,7 @@ function sendButtons(name) {
   chat.rel = "noopener noreferrer";
   return [
     button("📤 Invia su Telegram", async () => {
-      if (await act("send", { list: name })) say("La lista arriva su Telegram tra qualche secondo.");
+      if (await act("send", { list: name })) say(`La lista arriva ${state.group === null ? "su Telegram" : "nel gruppo su Telegram"} tra qualche secondo.`);
     }),
     whatsapp ? chat : button("💬 Invia su WhatsApp", copy),
   ];
@@ -347,11 +382,37 @@ function menu() {
     mark.setAttribute("aria-hidden", "true");
     return el("a", { href, className: "tile" }, mark, text);
   };
-  return ["HomeStock", "", el("nav", { className: "tiles" },
+  return ["HomeStock", "", state.groups.length ? inventoryChoice() : null, el("nav", { className: "tiles" },
     tile("🛒", "Gestisci Prodotti", "#/products"), tile("📂", "Gestisci Categorie", "#/categories"),
     tile("🚨", "Lista della Spesa", "#/shopping"), tile("📋", "Inventario Completo", "#/inventory")),
-    el("p", { className: "soft" }, "Il tuo inventario personale. ID " + state.id)];
+    el("p", { className: "soft" }, state.group === null ? "Il tuo inventario personale. ID " + state.id
+      : "Inventario del gruppo: lo vedono e lo modificano tutti i membri."),
+    installer ? button("📲 Installa HomeStock", async () => {
+      installer.prompt();
+      await installer.userChoice;
+      installer = null;  // il browser permette di chiederlo una volta sola
+      refresh();
+    }) : null];
 }
+
+function inventoryChoice() {
+  const option = (value, text) => el("option", { value, defaultSelected: String(state.group ?? "") === value }, text);
+  const choice = el("select", { id: "inventory" }, option("", "🏠 Personale"),
+    state.groups.map(({ id, title }) => option(String(id), "👥 " + title)));
+  choice.addEventListener("change", () => {
+    choice.disabled = true;
+    openInventory(choice.value || null);
+  });
+  return el("label", {}, "Inventario", choice);
+}
+
+// Il browser avvisa se HomeStock si può installare come applicazione
+let installer = null;
+addEventListener("beforeinstallprompt", event => {
+  event.preventDefault();
+  installer = event;
+  if (state) refresh();
+});
 
 const screens = { products, add, product, categories, category, shopping, inventory };
 
@@ -365,13 +426,26 @@ function render() {
   document.title = back ? `${title} · HomeStock` : title;
   $("back").hidden = !back;
   $("back").href = back;
+  // Nel menu lo dice già la scelta dell'inventario
+  $("where").hidden = !back || state.group === null;
+  $("where").textContent = "👥 " + (state.groups.find(({ id }) => id === state.group)?.title ?? "Gruppo");
   $("logout").hidden = Boolean(back);
   $("home").replaceChildren(...content.flat(Infinity).filter(node => node !== null));
   if (focused) $(focused)?.focus({ preventScroll: true });
 }
 
+// Il bottone del bot nel gruppo porta a #/group/ID
+function groupLink() {
+  const [, name, group] = location.hash.split("/");
+  if (name !== "group") return false;
+  history.replaceState(null, "", "#/");
+  if (state) openInventory(group);
+  else remember(group);
+  return true;
+}
+
 function navigate() {
-  if (!state || $("home").hidden) return;
+  if (groupLink() || !state || $("home").hidden) return;
   render();
   say(notice);
   notice = "";
@@ -417,6 +491,7 @@ $("logout").addEventListener("click", async () => {
   const result = await call("logout", {});
   if (result.error) return say(result.error, true);
   state = null;
+  remember(null);
   $("home").replaceChildren();
   show("login");
 });
@@ -425,5 +500,6 @@ if (token) {
   $("choose").elements.id.value = id;
   show("choose");
 } else {
+  groupLink();
   load();
 }

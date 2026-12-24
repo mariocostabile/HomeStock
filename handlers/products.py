@@ -8,7 +8,6 @@ import constants
 import utils
 
 
-
 # --- MENU PRODOTTI ---
 async def menu_prodotti(update: Update, context: ContextTypes.DEFAULT_TYPE):
     query = update.callback_query
