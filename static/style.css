@@ -16,6 +16,7 @@
   --page: #dfe4e8; --line: #b4bdc4; --text: #1d2126; --soft: #4a535b;
   --main: #b81f1f; --danger: #a31212;
   --low: #ffb3ab; --edge: #fff09a; --full: #c0f0b4;
+  --low-bar: #d8374a; --edge-bar: #c27a00; --full-bar: #1a9a5c;
 }
 [data-style^=fumetto] {
   --page: #ffe9b8; --card: #fffdf5; --line: #111111; --text: #111111; --soft: #4d4433;
@@ -27,12 +28,14 @@
   --page: #174a83; --card: #23508a; --line: #7fa3cf; --text: #ffffff; --soft: #d7e5f7;
   --main: #ffffff; --on-main: #1b2a78; --danger: #ffc2c8; --ok: #a5f3cf;
   --low: #d92c45; --edge: #a15c00; --full: #0a7853;
+  --low-bar: #ff8d9c; --edge-bar: #ffc65c; --full-bar: #4ff0b0;
 }
 [data-style=caramella] {
   --back: linear-gradient(135deg, #ffd9ec, #d9e4ff 55%, #d5fff0);
   --page: #f0e2f7; --card: #ffffff; --line: #d9caf0; --text: #43345f; --soft: #64528a;
   --main: #6f4fe0; --on-main: #ffffff; --danger: #b0205c;
   --low: #ff9aa8; --edge: #ffdb8a; --full: #9be8c0;
+  --low-bar: #d8374a; --edge-bar: #c27a00; --full-bar: #1a9a5c;
 }
 [data-style=neon] {
   color-scheme: dark;
@@ -128,10 +131,13 @@ button:disabled { opacity: .55; cursor: default; }
 .swatch { min-height: 5.5rem; margin: 0; border: 2px solid var(--line); background: var(--back), var(--page); color: var(--text); font-weight: 600; }
 .swatch[aria-pressed=true] { outline: 4px solid var(--text); outline-offset: -8px; }
 
-/* Barre: quanto ce n'è. Nei riquadri del tablet il livello sale come in un barattolo */
+/* Barre: quanto ce n'è. Negli elenchi una riga sottile sotto il nome, nei riquadri del tablet il livello sale come in un barattolo */
 .fill { display: none; position: absolute; inset: 0; background: var(--state); pointer-events: none;
   transition: transform .7s cubic-bezier(.3, 1.3, .5, 1), background-color .4s; }
-:root:not([data-style=classico]) :is(.list, .bar) .fill { display: block; transform: scaleX(var(--level)); transform-origin: left; }
+:root:not([data-style=classico]) :is(.list, .bar) .fill { display: block; background: var(--bar); transform: scaleX(var(--level)); transform-origin: left; }
+:root:not([data-style=classico]) .list a:has(> .fill) { padding-bottom: 1.15rem; }
+:root:not([data-style=classico]) .list a:has(> .fill)::before { content: ""; background: color-mix(in srgb, var(--text) 16%, transparent); }
+.list .fill, .list a:has(> .fill)::before { position: absolute; inset: auto .9rem .5rem; height: .4rem; border-radius: 1rem; }
 .list a:has(> .fill) { position: relative; overflow: hidden; }
 .list a > :not(.fill) { position: relative; }
 /* La barra dice già lo stato con il colore; chi usa un lettore di schermo lo sente ancora */
@@ -182,9 +188,9 @@ button, .button, .tile, .list a, .card .name, .number, #rail a, #back { transiti
 .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr)); gap: 1rem; margin: 0 0 1.25rem; padding: 0; list-style: none; }
 .card { display: grid; grid-template-columns: minmax(0, 1fr) 6rem; grid-template-rows: auto 5rem 5rem; gap: .5rem; padding: .9rem;
   border: 2px solid var(--line); border-radius: 1.25rem; background: var(--state); }
-.low { --state: var(--low); }
-.edge { --state: var(--edge); }
-.full { --state: var(--full); }
+.low { --state: var(--low); --bar: var(--low-bar, var(--low)); }
+.edge { --state: var(--edge); --bar: var(--edge-bar, var(--edge)); }
+.full { --state: var(--full); --bar: var(--full-bar, var(--full)); }
 .card .name { grid-column: 1 / -1; min-height: 3.6rem; color: inherit; text-decoration: none; font-size: 1.45rem; font-weight: 700; line-height: 1.15; }
 .card .name span { display: -webkit-box; overflow: hidden; overflow-wrap: anywhere; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 .card .name small { display: block; font-size: 1rem; font-weight: 600; }
@@ -202,16 +208,17 @@ button, .button, .tile, .list a, .card .name, .number, #rail a, #back { transiti
 [data-kitchen] .actions { display: grid; grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr)); gap: 1rem; }
 [data-kitchen] .actions { margin-bottom: 1rem; }
 [data-kitchen] .actions > * { min-height: 6.5rem; margin: 0; }
-[data-kitchen] #home form:not(.keypad) { max-width: 52rem; }
+[data-kitchen] form:has(.stepper) { display: grid; grid-template-columns: repeat(auto-fit, minmax(max(17rem, 40%), 1fr)); gap: 0 1rem; }
+[data-kitchen] form:has(.stepper) > :not(.stepper) { grid-column: 1 / -1; }
 [data-kitchen] .danger { margin-top: 1.5rem; }
 [data-kitchen] .actions .danger { margin-top: 0; }
 
-.keypad { display: grid; grid-template-columns: repeat(3, 1fr); gap: .75rem; max-width: 34rem; }
+.keypad { display: grid; grid-template-columns: repeat(3, 1fr); gap: .75rem; }
 [data-kitchen] .keypad input { grid-column: 1 / -1; margin: 0; font-size: 3rem; font-weight: 800; text-align: center; }
 [data-kitchen] .keypad button { height: clamp(3.5rem, 13vh, 6.5rem); min-height: 0; margin: 0; font-size: 2.5rem; font-weight: 700; }
 
-/* Telefono fisso o tablet stretto: le sezioni passano in basso */
-@media (max-width: 44rem) {
+/* In verticale le sezioni passano in basso. Non orientation: la tastiera sullo schermo può cambiarla */
+@media (max-width: 44rem), (max-width: 64rem) and (min-height: 50rem) {
   [data-kitchen] main:has(#rail:not([hidden])) { display: block; padding-bottom: 7.5rem; }
   #rail { position: fixed; inset: auto 0 0; z-index: 2; flex-direction: row; gap: .5rem; height: auto; padding: .6rem; background: var(--page); }
   #rail::before { display: none; }
@@ -239,17 +246,16 @@ button, .button, .tile, .list a, .card .name, .number, #rail a, #back { transiti
 [data-style=calamite][data-kitchen] .list { box-shadow: none; }
 
 /* Neon: insegne accese */
-[data-style=neon] #back[hidden] ~ h1 { color: var(--main); text-shadow: 0 0 14px var(--main); }
+[data-style=neon] #back[hidden] ~ h1 { color: var(--main); text-shadow: 0 0 5px color-mix(in srgb, var(--main) 40%, transparent); }
 [data-style=neon] :is(.tile, #rail [aria-current]) { border: 2px solid var(--main); box-shadow: 0 0 14px #ff4fd866, inset 0 0 16px #ff4fd826; }
 [data-style=neon] #rail [aria-current] { background: #ff4fd826; color: var(--main); }
 [data-style=neon] .card { border: 3px solid var(--state); background: #0b0719; box-shadow: 0 0 18px color-mix(in srgb, var(--state) 50%, transparent),
   inset 0 0 24px color-mix(in srgb, var(--state) 16%, transparent); }
 [data-style=neon] .card :is(.name small, .number) { color: var(--state); }
-[data-style=neon] .card .number { text-shadow: 0 0 20px var(--state); }
+[data-style=neon] .card .number { text-shadow: 0 0 5px color-mix(in srgb, var(--state) 40%, transparent); }
 [data-style=neon] .card .number small { color: var(--soft); text-shadow: none; }
 [data-style=neon] .card button { border: 3px solid var(--state); background: none; color: var(--state); }
 [data-style=neon] .card .more { background: var(--state); color: #0c0820; }
-[data-style=neon] :is(.list, .bar) .fill { opacity: .3; box-shadow: 0 0 14px var(--state); }
 [data-style=neon] :is(button, .button, .tile, .number, nav a):active { box-shadow: 0 0 34px var(--main); }
 
 /* Fumetto: colori pieni, bordi neri, bottoni che si schiacciano sulla loro ombra */
