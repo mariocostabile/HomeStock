@@ -3,7 +3,7 @@ import os
 import logging
 from telegram import Update
 from telegram.ext import (
-    ApplicationBuilder, CommandHandler, CallbackQueryHandler,
+    ApplicationBuilder, CommandHandler, CallbackQueryHandler, ChatMemberHandler,
     ConversationHandler, MessageHandler, filters, ContextTypes
 )
 from telegram.error import NetworkError
@@ -13,7 +13,7 @@ import accounts
 import config
 import database
 import constants
-from handlers import common, categories, products
+from handlers import common, categories, products, webapp
 
 # 1. Configurazione Logging
 logging.basicConfig(
@@ -37,7 +37,7 @@ async def global_error_handler(update: object, context: ContextTypes.DEFAULT_TYP
 
 async def start_web_requests(app):
     if config.WEB_URL:
-        app.bot_data['web_requests'] = asyncio.create_task(products.send_requested_lists(app.bot))
+        app.bot_data['web_requests'] = asyncio.create_task(webapp.serve_requests(app.bot))
 
 
 async def stop_web_requests(app):
@@ -167,7 +167,9 @@ if __name__ == '__main__':
     app.add_handler(CommandHandler("help", common.help_command))
     app.add_handler(CommandHandler("privacy", common.privacy))
     if config.WEB_URL:
-        app.add_handler(CommandHandler("webapp", common.webapp))
+        app.add_handler(CommandHandler("webapp", webapp.webapp))
+        app.add_handler(ChatMemberHandler(webapp.member_changed, ChatMemberHandler.CHAT_MEMBER))
+        app.add_handler(ChatMemberHandler(webapp.bot_changed, ChatMemberHandler.MY_CHAT_MEMBER))
     app.add_handler(MessageHandler(filters.StatusUpdate.MIGRATE, common.group_migrated))
 
     # Prints

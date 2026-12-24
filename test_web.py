@@ -3,6 +3,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -336,6 +337,130 @@ class WebTest(unittest.TestCase):
         self.do(browser, "send", list="inventory")
         self.now += accounts.REQUEST_SECONDS  # il bot era spento: una lista vecchia non serve più
         self.assertEqual(accounts.take_requests(), [])
+
+    # Gruppi
+
+    def bot(self, members, chat_id=-100):
+        """Gruppo aperto sul web e bot che verifica chi ne fa parte. members si può cambiare durante la prova"""
+        accounts.save_group(chat_id, "Coinquilini")
+        stop = threading.Event()
+
+        def answer():
+            while not stop.wait(0.02):
+                for chat, user in accounts.take_checks():
+                    accounts.set_member(chat, user, user in members)
+        thread = threading.Thread(target=answer)
+        thread.start()
+        self.addCleanup(lambda: (stop.set(), thread.join()))
+
+    def test_members_share_the_group_inventory(self):
+        self.bot([7, 8])
+        anna, luca = self.pantry(7)[0], self.register(8)
+        state = anna.post("/api/category/add?group=-100", json={"name": "Dispensa comune"}).json()
+        self.assertEqual((state["id"], state["group"], state["groups"]), (7, -100, [{"id": -100, "title": "Coinquilini"}]))
+        category = str(state["categories"][0]["id"])
+        luca.post("/api/product/add?group=-100", json={"name": "Pasta", "category": category, "quantity": "0", "minimum": "2"})
+        self.assertEqual([p["name"] for p in anna.get("/api/inventory?group=-100").json()["products"]], ["Pasta"])
+        self.assertEqual([p["nome"] for p in database.get_products(-100)], ["Pasta"])
+
+        # Gli inventari personali restano separati
+        mine = anna.get("/api/inventory").json()
+        self.assertEqual((mine["group"], [p["name"] for p in mine["products"]]), (None, ["Latte", "Uova"]))
+        self.assertEqual(luca.get("/api/inventory").json()["products"], [])
+
+        self.assertEqual(luca.post("/api/send?group=-100", json={"list": "shopping"}).status_code, 200)
+        self.assertEqual(accounts.take_requests(), [(-100, "shopping")])
+
+    def test_only_members_enter(self):
+        self.bot([7])
+        owner, stranger = self.pantry(7)[0], self.register(9)
+        owner.post("/api/category/add?group=-100", json={"name": "Segreta"})
+        before = database.get_categories(-100)
+        # Un gruppo vero, uno mai aperto, l'inventario personale di un altro e valori senza senso: stessa risposta
+        answers = {stranger.get(f"/api/inventory?group={group}").text for group in ("-100", "-200", "7", "abc", "-1e2", "-" + "9" * 30)}
+        self.assertEqual(len(answers), 1)
+        self.assertNotIn("Coinquilini", answers.pop())
+        paths = [route.path for route in web.app.app.routes if getattr(route, "methods", None) == {"POST"}]
+        fields = {"id": str(before[0]["id"]), "name": "X", "category": str(before[0]["id"]), "quantity": "1", "minimum": "1",
+                  "field": "quantity", "value": "1", "step": "1", "list": "inventory"}
+        shared = [path for path in paths if path not in ("/api/login", "/api/password", "/api/logout")]
+        self.assertEqual(len(shared), 10)
+        for path in shared:
+            with self.subTest(path=path):
+                self.assertEqual(stranger.post(path + "?group=-100", json=fields).status_code, 403)
+                self.assertEqual(self.browser().post(path + "?group=-100", json=fields).status_code, 401)
+        self.assertEqual(database.get_categories(-100), before)
+        self.assertEqual(stranger.get("/api/inventory").json()["groups"], [])
+
+    def test_who_leaves_the_group_is_out(self):
+        members = [7, 8]
+        self.bot(members)
+        anna, luca = self.register(7), self.register(8)
+        for browser in (anna, luca):
+            self.assertEqual(browser.get("/api/inventory?group=-100").status_code, 200)
+        members.clear()
+        accounts.set_member(-100, 7, False)  # Telegram ha avvisato il bot: fuori subito
+        self.assertEqual(anna.get("/api/inventory?group=-100").status_code, 403)
+        self.assertEqual(anna.get("/api/inventory").json()["groups"], [])
+        self.now += accounts.MEMBER_SECONDS  # avviso perso: fuori alla verifica successiva
+        self.assertEqual(luca.get("/api/inventory?group=-100").status_code, 403)
+        members.append(7)
+        self.now += accounts.REFUSED_SECONDS
+        self.assertEqual(anna.get("/api/inventory?group=-100").status_code, 200)
+
+    def test_nobody_enters_while_the_bot_is_off(self):
+        accounts.save_group(-100, "Coinquilini")
+        browser = self.register()
+        with mock.patch.object(web, "MEMBER_WAIT", 0.3):
+            self.assertEqual(browser.get("/api/inventory?group=-100").status_code, 503)
+        self.now += 120  # una richiesta vecchia non blocca quelle nuove
+        self.assertEqual(accounts.take_checks(), [])
+        self.assertIsNone(accounts.check_member(-100, 7))
+        self.assertEqual(accounts.take_checks(), [(-100, 7)])
+
+    def test_active_members_are_checked_again_in_the_background(self):
+        accounts.save_group(-100, "Coinquilini")
+        accounts.check_member(-100, 7)
+        accounts.take_checks()
+        accounts.set_member(-100, 7, True)
+        self.assertEqual((accounts.check_member(-100, 7), accounts.take_checks()), (True, []))
+        self.now += accounts.MEMBER_SECONDS // 2
+        self.assertEqual((accounts.check_member(-100, 7), accounts.take_checks()), (True, [(-100, 7)]))
+
+    def test_closed_group(self):
+        self.bot([7])
+        browser = self.register()
+        browser.get("/api/inventory?group=-100")
+        self.assertNotIn(b"Coinquilini", Path(database.DB_NAME).read_bytes())
+        accounts.delete_group(-100)
+        self.assertEqual(browser.get("/api/inventory?group=-100").status_code, 403)
+        self.assertEqual(browser.get("/api/inventory").json()["groups"], [])
+
+    def test_requests_table_from_the_previous_version(self):
+        conn = database.get_connection()
+        conn.executescript("""DROP TABLE web_requests; CREATE TABLE web_requests (user_id INTEGER PRIMARY KEY,
+            list TEXT NOT NULL, created INTEGER NOT NULL, sent INTEGER NOT NULL DEFAULT 0)""")
+        conn.close()
+        with ThreadPoolExecutor(2) as pool:  # bot e web app partono insieme
+            list(pool.map(lambda _: accounts.init_db(), range(2)))
+        self.assertTrue(accounts.request_list(7, -100, "shopping"))
+        self.assertEqual(accounts.take_requests(), [(-100, "shopping")])
+
+    # Applicazione sul telefono
+
+    def test_can_be_installed(self):
+        browser = self.browser()
+        self.assertIn('href="/homestock/manifest.json"', browser.get("/").text)
+        manifest = browser.get("/manifest.json").json()
+        self.assertEqual((manifest["start_url"], manifest["display"]), ("./", "standalone"))
+        for icon in manifest["icons"]:
+            image = browser.get("/" + icon["src"])
+            self.assertEqual(image.headers["content-type"], "image/png")
+            size = "x".join(str(int.from_bytes(image.content[i:i + 4], "big")) for i in (16, 20))
+            self.assertEqual(size, icon["sizes"])
+        policy = browser.get("/").headers["content-security-policy"]
+        self.assertIn("manifest-src 'self'", policy)
+        self.assertIn("img-src 'self'", policy)
 
     def test_page_works_without_the_final_slash(self):
         page = self.browser().get("/").text

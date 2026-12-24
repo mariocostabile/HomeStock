@@ -1,17 +1,12 @@
-import asyncio
-import logging
 import math
 from html import escape
 
 from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup
-from telegram.error import TelegramError
 from telegram.ext import ContextTypes, ConversationHandler
-import accounts
 import database
 import constants
 import utils
 
-logger = logging.getLogger(__name__)
 
 
 # --- MENU PRODOTTI ---
@@ -118,20 +113,6 @@ async def print_full_inventory_text(update: Update, context: ContextTypes.DEFAUL
 
 async def copy_for_whatsapp(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await send_list_and_menu(update, context, update.callback_query.data == 'whatsapp_shopping_list', send_list_to_copy)
-
-
-async def send_requested_lists(bot):
-    """Invia le liste chieste dalla web app. In privato la chat ha lo stesso ID dell'utente"""
-    while True:
-        try:
-            for user_id, name in accounts.take_requests():
-                try:
-                    await send_list(bot, user_id, name == "shopping")
-                except TelegramError as e:
-                    logger.error(f"Lista chiesta dalla web app non inviata: {e}")
-        except Exception:
-            logger.exception("Errore nelle liste chieste dalla web app")
-        await asyncio.sleep(2)
 
 
 # --- INSERIMENTO PRODOTTI ---

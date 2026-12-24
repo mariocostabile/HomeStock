@@ -1,0 +1,91 @@
+"""Il bot al servizio della web app: accesso, verifica di chi fa parte dei gruppi, liste da inviare"""
+import asyncio
+import logging
+
+from telegram import Chat, ChatMember, InlineKeyboardButton, InlineKeyboardMarkup, Update
+from telegram.error import BadRequest, Forbidden, TelegramError
+from telegram.ext import ContextTypes
+
+import accounts
+import config
+from handlers import products
+
+logger = logging.getLogger(__name__)
+
+
+async def webapp(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    message, chat = update.effective_message, update.effective_chat
+    if chat.type != Chat.PRIVATE:
+        me = await context.bot.get_chat_member(chat.id, context.bot.id)
+        if me.status != ChatMember.ADMINISTRATOR:
+            await message.reply_text(
+                "🌐 Per aprire questo inventario sul web devo essere amministratore del gruppo: solo così Telegram mi "
+                "dice con certezza chi ne fa parte. Puoi togliermi tutti i permessi.\n\nPoi riscrivi /webapp.")
+            return
+        accounts.save_group(chat.id, chat.title)
+        # Questo link lo vedono tutti: indica il gruppo, ma per entrare servono ID, password e farne parte
+        await message.reply_text(
+            "🌐 L'inventario del gruppo sul web\n\nEntra con il tuo ID e la tua password. "
+            "Se non li hai ancora, scrivimi /webapp in privato e poi torna qui.",
+            reply_markup=InlineKeyboardMarkup([[
+                InlineKeyboardButton("📋 Apri l'inventario", url=f"{config.WEB_URL}#/group/{chat.id}")]]))
+        return
+
+    user_id = update.effective_user.id
+    link = f"{config.WEB_URL}#{user_id}.{accounts.create_link(user_id)}"
+    await message.reply_text(
+        f"🌐 HomeStock sul web\n\nIl tuo ID: {user_id}\nUsalo per entrare, insieme alla password.\n\n"
+        "Il bottone vale 10 minuti e una volta sola. Non inoltrare questo messaggio.\n\n"
+        "Per l'inventario di un gruppo scrivi /webapp nel gruppo.",
+        reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🔑 Scegli la password", url=link)]]))
+
+
+# --- GRUPPI ---
+
+def is_in_group(member):
+    if member.status == ChatMember.RESTRICTED:
+        return member.is_member
+    return member.status in (ChatMember.OWNER, ChatMember.ADMINISTRATOR, ChatMember.MEMBER)
+
+
+async def member_changed(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Qualcuno è entrato o uscito: vale subito anche sul web"""
+    change = update.chat_member
+    accounts.set_member(change.chat.id, change.new_chat_member.user.id, is_in_group(change.new_chat_member))
+
+
+async def bot_changed(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Se il bot non è più amministratore non può più verificare nessuno: il gruppo si chiude sul web"""
+    change = update.my_chat_member
+    if change.new_chat_member.status != ChatMember.ADMINISTRATOR:
+        accounts.delete_group(change.chat.id)
+
+
+async def check_member(bot, chat_id, user_id):
+    try:
+        member = is_in_group(await bot.get_chat_member(chat_id, user_id))
+    except (BadRequest, Forbidden):
+        member = False
+    except TelegramError as e:
+        logger.error(f"Appartenenza a un gruppo non verificata: {e}")
+        return  # nel dubbio non si scrive nulla, e senza risposta non si entra
+    accounts.set_member(chat_id, user_id, member)
+
+
+# --- RICHIESTE DELLA WEB APP ---
+
+async def send_list(bot, chat_id, name):
+    try:
+        await products.send_list(bot, chat_id, name == "shopping")
+    except TelegramError as e:
+        logger.error(f"Lista chiesta dalla web app non inviata: {e}")
+
+
+async def serve_requests(bot):
+    while True:
+        try:
+            await asyncio.gather(*(check_member(bot, *check) for check in accounts.take_checks()),
+                                 *(send_list(bot, *request) for request in accounts.take_requests()))
+        except Exception:
+            logger.exception("Errore nelle richieste della web app")
+        await asyncio.sleep(1)

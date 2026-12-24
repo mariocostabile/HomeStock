@@ -1,5 +1,7 @@
 """Web app di HomeStock. Processo separato dal bot: non riceve mai il token di Telegram."""
+import asyncio
 import json
+import re
 import unicodedata
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -19,6 +21,7 @@ import utils
 
 PORT = 8090
 MAX_BODY = 4096
+MEMBER_WAIT = 6  # secondi di attesa per la verifica del bot, che guarda le richieste ogni secondo
 # __Host- impedisce agli altri indirizzi dello stesso dominio di impostare questo cookie
 COOKIE = "__Host-homestock"
 ORIGIN = "{0.scheme}://{0.netloc}".format(urlsplit(config.WEB_URL or ""))
@@ -28,8 +31,8 @@ PREFIX = urlsplit(config.WEB_URL or "").path.rstrip("/") + "/"
 PAGE = (STATIC / "index.html").read_text(encoding="utf-8").replace("{prefix}", PREFIX)
 COLUMNS = {"quantity": "quantita", "minimum": "soglia_minima"}
 HEADERS = {
-    "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; "
-                               "form-action 'none'; frame-ancestors 'none'; base-uri 'none'",
+    "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self'; "
+                               "manifest-src 'self'; form-action 'none'; frame-ancestors 'none'; base-uri 'none'",
     "Referrer-Policy": "no-referrer",
     "X-Content-Type-Options": "nosniff",
     "Cache-Control": "no-store",
@@ -132,9 +135,9 @@ async def page(request):
 
 
 # --- INVENTARIO ---
-# In privato la chat col bot ha lo stesso ID dell'utente: è quello il proprietario dell'inventario
+# owner_id è la chat dell'inventario. In privato la chat col bot ha lo stesso ID dell'utente
 
-def inventory(user_id):
+def inventory(user_id, owner_id):
     def number(value):
         return int(value) if value.is_integer() else value
 
@@ -142,10 +145,12 @@ def inventory(user_id):
         text, url = utils.whatsapp_message(utils.format_inventory_message(products, shopping_list_mode))
         return {"text": text, "whatsapp": url}
 
-    products = database.get_products(user_id)
+    products = database.get_products(owner_id)
     return {
         "id": user_id,
-        "categories": [{"id": c["id"], "name": c["nome"]} for c in database.get_categories(user_id)],
+        "group": owner_id if owner_id != user_id else None,
+        "groups": [{"id": chat_id, "title": title} for chat_id, title in accounts.user_groups(user_id)],
+        "categories": [{"id": c["id"], "name": c["nome"]} for c in database.get_categories(owner_id)],
         "products": [{"id": p["id"], "name": p["nome"], "category": p["categoria_id"],
                       "quantity": number(p["quantita"]), "minimum": number(p["soglia_minima"])} for p in products],
         "send": {"shopping": message([p for p in products if p["quantita"] <= p["soglia_minima"]], True),
@@ -179,72 +184,93 @@ def found(ok, what="Prodotto non trovato: forse è già stato eliminato."):
         raise database.Refused(what)
 
 
-def add_category(user_id, name):
-    found(database.add_category(user_id, clean_name(name)), "Esiste già una categoria con questo nome.")
+def add_category(owner_id, name):
+    found(database.add_category(owner_id, clean_name(name)), "Esiste già una categoria con questo nome.")
 
 
-def rename_category(user_id, category, name):
-    found(database.update_category_name(user_id, row_id(category), clean_name(name)),
+def rename_category(owner_id, category, name):
+    found(database.update_category_name(owner_id, row_id(category), clean_name(name)),
           "Esiste già una categoria con questo nome.")
 
 
-def delete_category(user_id, category):
-    database.delete_category(user_id, row_id(category))
+def delete_category(owner_id, category):
+    database.delete_category(owner_id, row_id(category))
 
 
-def add_product(user_id, name, category, amount, minimum):
-    found(database.add_product(user_id, row_id(category), clean_name(name), quantity(amount), quantity(minimum)),
+def add_product(owner_id, name, category, amount, minimum):
+    found(database.add_product(owner_id, row_id(category), clean_name(name), quantity(amount), quantity(minimum)),
           "Categoria non trovata.")
 
 
-def rename_product(user_id, product, name):
-    found(database.rename_product(user_id, row_id(product), clean_name(name)))
+def rename_product(owner_id, product, name):
+    found(database.rename_product(owner_id, row_id(product), clean_name(name)))
 
 
-def move_product(user_id, product, category):
-    found(database.update_product_category(user_id, row_id(product), row_id(category)),
+def move_product(owner_id, product, category):
+    found(database.update_product_category(owner_id, row_id(product), row_id(category)),
           "Prodotto o categoria non trovati.")
 
 
-def delete_product(user_id, product):
-    database.delete_product(user_id, row_id(product))
+def delete_product(owner_id, product):
+    database.delete_product(owner_id, row_id(product))
 
 
-def set_product(user_id, product, field, value):
+def set_product(owner_id, product, field, value):
     update = {"quantity": database.update_product_quantity, "minimum": database.update_product_threshold}[field]
-    found(update(user_id, row_id(product), quantity(value)))
+    found(update(owner_id, row_id(product), quantity(value)))
 
 
-def step_product(user_id, product, field, step):
-    found(database.step_product(user_id, row_id(product), COLUMNS[field], {"1": 1, "-1": -1}[step]))
+def step_product(owner_id, product, field, step):
+    found(database.step_product(owner_id, row_id(product), COLUMNS[field], {"1": 1, "-1": -1}[step]))
 
 
-def send_list(user_id, name):
-    if name not in ("shopping", "inventory"):
-        raise KeyError(name)
-    found(accounts.request_list(user_id, name), "Aspetta qualche secondo prima di inviare di nuovo.")
+async def group_error(user_id, group):
+    """Perché l'utente non può aprire il gruppo, None se può"""
+    if re.fullmatch(r"-[0-9]{1,18}", group):
+        for _ in range(int(MEMBER_WAIT / 0.1)):
+            member = await run_in_threadpool(accounts.check_member, int(group), user_id)
+            if member:
+                return None
+            if member is False:
+                break
+            await asyncio.sleep(0.1)
+        else:
+            return error("Il bot non risponde, quindi non posso verificare che fai parte del gruppo. Riprova tra poco.", 503)
+    return error("Non fai parte di questo gruppo, oppure va riaperto scrivendo /webapp nel gruppo.", 403)
 
 
 def for_user(action, *names):
-    """Pagina che esegue action(ID dell'utente, *campi) e restituisce l'inventario aggiornato"""
-    def run(user_id, fields):
-        action(user_id, *fields)
-        return inventory(user_id)
+    """Pagina che esegue action(owner_id, *campi) e restituisce l'inventario aggiornato"""
+    def run(user_id, owner_id, fields):
+        if action is send_list:
+            action(user_id, owner_id, *fields)
+        elif action:
+            action(owner_id, *fields)
+        return inventory(user_id, owner_id)
 
     async def endpoint(request):
         user_id = await run_in_threadpool(accounts.session_user, request.cookies.get(COOKIE, ""))
         if user_id is None:
             return error("Accesso scaduto: entra di nuovo.", 401)
+        group = request.query_params.get("group")
+        if group is not None and (refused := await group_error(user_id, group)):
+            return refused
         fields = await read_fields(request, *names) if request.method == "POST" else []
         if fields is None:
             return error("Richiesta non valida.")
         try:
-            return JSONResponse(await run_in_threadpool(run, user_id, fields))
+            return JSONResponse(await run_in_threadpool(run, user_id, user_id if group is None else int(group), fields))
         except database.Refused as e:
             return error(str(e), 409)
         except KeyError:
             return error("Richiesta non valida.")
     return endpoint
+
+
+def send_list(user_id, owner_id, name):
+    if name not in ("shopping", "inventory"):
+        raise KeyError(name)
+    found(accounts.request_list(user_id, owner_id, name), "Aspetta qualche secondo prima di inviare di nuovo.")
 
 
 app = Security(Starlette(routes=[
@@ -253,7 +279,7 @@ app = Security(Starlette(routes=[
     Route("/api/password", set_password, methods=["POST"]),
     Route("/api/logout", logout, methods=["POST"]),
     Route("/api/me", me),
-    Route("/api/inventory", for_user(lambda user_id: None)),
+    Route("/api/inventory", for_user(None)),
     *(Route(f"/api/{path}", for_user(action, *names), methods=["POST"]) for path, action, *names in (
         ("category/add", add_category, "name"),
         ("category/rename", rename_category, "id", "name"),
