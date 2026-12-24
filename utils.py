@@ -1,14 +1,13 @@
-import re
+import html
 from urllib.parse import quote
 
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup
-from telegram.helpers import escape_markdown
 
 import constants
 
 
-SHOPPING_LIST_TITLE = "🚨 Lista della spesa"
-INVENTORY_TITLE = "📋 Inventario completo"
+SHOPPING_LIST_TITLE = "🚨 Lista della Spesa"
+INVENTORY_TITLE = "📋 Inventario Completo"
 
 
 # --- KEYBOARD GENERATORS ---
@@ -77,6 +76,14 @@ def get_main_menu_keyboard():
     return create_smart_grid(buttons)
 
 
+def product_state(product):
+    if product['quantita'] < product['soglia_minima']:
+        return "🔴 Da comprare"
+    if product['quantita'] == product['soglia_minima']:
+        return "🟡 Al minimo"
+    return "🟢 Ne hai abbastanza"
+
+
 # --- INPUT ---
 
 def parse_quantity(text):
@@ -100,19 +107,17 @@ async def reject_long_name(message, back_button_data):
 
 def whatsapp_message(message_text):
     """Testo di una lista per WhatsApp e link che lo apre, None se è troppo lungo per un link"""
-    # Su WhatsApp il grassetto ha un solo asterisco e i caratteri speciali non vanno protetti
-    text = re.sub(r"\\([_*`\[])", r"\1", message_text.replace("**", "*")).strip()
-    url = f"https://wa.me/?text={quote(text)}"
+    # Su WhatsApp il grassetto si scrive con gli asterischi
+    text = html.unescape(message_text.replace("<b>", "*").replace("</b>", "*")).strip()
+    url = f"https://api.whatsapp.com/send?text={quote(text)}"  # wa.me rovina le emoji
     return text, url if len(url) <= constants.WHATSAPP_URL_LENGTH else None
 
 
-def create_send_buttons(message_text, print_data):
-    """Bottoni per inviare una lista"""
-    buttons = [InlineKeyboardButton("📤 Invia in Chat", callback_data=print_data)]
+def create_send_buttons(message_text, print_data, whatsapp_data):
+    """Bottoni per inviare una lista. Se è troppo lunga per il link di WhatsApp, il bot manda il testo da copiare"""
     _, url = whatsapp_message(message_text)
-    if url:
-        buttons.append(InlineKeyboardButton("💬 Invia su WhatsApp", url=url))
-    return buttons
+    return [InlineKeyboardButton("📤 Invia in Chat", callback_data=print_data),
+            InlineKeyboardButton("💬 Invia su WhatsApp", url=url, callback_data=None if url else whatsapp_data)]
 
 
 def split_pages(text):
@@ -138,17 +143,17 @@ def split_pages(text):
 def format_inventory_message(products, shopping_list_mode=False):
     """
     Formatta la lista dei prodotti.
-    shopping_list_mode=True: Separa 'Da Comprare' (Rosso) da 'Opzionali' (Giallo).
+    shopping_list_mode=True: Separa 'Da comprare' (Rosso) da 'Al minimo' (Giallo).
     shopping_list_mode=False: Mostra tutto raggruppato per categoria con icone R/G/V.
     """
     title = SHOPPING_LIST_TITLE if shopping_list_mode else INVENTORY_TITLE
     if not products:
         if shopping_list_mode:
-            return f"{title}\n\n🎉 **Ottimo! Hai tutto quello che ti serve.**\nLa dispensa è piena."
+            return f"{title}\n\n🎉 <b>Ottimo! Hai tutto quello che ti serve.</b>\nLa dispensa è piena."
         else:
-            return f"{title}\n\n📦 **Nessun prodotto trovato.**\nInizia ad aggiungere qualcosa!"
+            return f"{title}\n\n📦 <b>Nessun prodotto trovato.</b>\nInizia ad aggiungere qualcosa!"
 
-    text = f"**{title}**\n"
+    text = f"<b>{title}</b>\n"
 
     # --- LOGICA LISTA DELLA SPESA (SEPARATA) ---
     if shopping_list_mode:
@@ -161,9 +166,9 @@ def format_inventory_message(products, shopping_list_mode=False):
             elif p['quantita'] == p['soglia_minima']:
                 yellow_list.append(p)
 
-        # 1. Sezione DA COMPRARE (Rossi)
+        # 1. Sezione Da comprare (Rossi)
         if red_list:
-            text += "\n🔥 **DA COMPRARE**\n"
+            text += "\n🔴 <b>Da comprare</b>\n"
             grouped_red = {}
             for p in red_list:
                 cat = p['nome_categoria'] if p['nome_categoria'] else "Altro"
@@ -175,11 +180,11 @@ def format_inventory_message(products, shopping_list_mode=False):
                     # Rimuove .0 se è intero
                     qty_str = f"{int(item['quantita'])}" if item['quantita'].is_integer() else f"{item['quantita']}"
                     # FORMATO: "🔴 Nome: Quantità (Min: Minimo)"
-                    text += f"🔴 **{escape_markdown(item['nome'])}**: {qty_str} (Min: {item['soglia_minima']:g})\n"
+                    text += f"🔴 <b>{html.escape(item['nome'])}</b>: {qty_str} (Min: {item['soglia_minima']:g})\n"
 
-        # 2. Sezione OPZIONALI (Gialli)
+        # 2. Sezione Al minimo (Gialli)
         if yellow_list:
-            text += "\n⚠️ **OPZIONALI (In esaurimento)**\n"
+            text += "\n🟡 <b>Al minimo</b>\n"
             grouped_yellow = {}
             for p in yellow_list:
                 cat = p['nome_categoria'] if p['nome_categoria'] else "Altro"
@@ -191,7 +196,7 @@ def format_inventory_message(products, shopping_list_mode=False):
                     # Rimuove .0 se è intero
                     qty_str = f"{int(item['quantita'])}" if item['quantita'].is_integer() else f"{item['quantita']}"
                     # FORMATO: "🟡 Nome: Quantità (Min: Minimo)"
-                    text += f"🟡 **{escape_markdown(item['nome'])}**: {qty_str} (Min: {item['soglia_minima']:g})\n"
+                    text += f"🟡 <b>{html.escape(item['nome'])}</b>: {qty_str} (Min: {item['soglia_minima']:g})\n"
 
         return text
 
@@ -204,7 +209,7 @@ def format_inventory_message(products, shopping_list_mode=False):
         grouped[cat].append(p)
 
     for category, items in grouped.items():
-        text += f"\n📂 **{escape_markdown(category)}**\n"
+        text += f"\n📂 <b>{html.escape(category)}</b>\n"
         for item in items:
             qty = item['quantita']
             soglia = item['soglia_minima']
@@ -221,6 +226,6 @@ def format_inventory_message(products, shopping_list_mode=False):
             soglia_str = f"{int(soglia)}" if soglia.is_integer() else f"{soglia}"
 
             # FORMATO INVENTARIO: "🔴 Nome: Quantità (Min: Soglia)"
-            text += f"{icon} **{escape_markdown(item['nome'])}**: {qty_str} (Min: {soglia_str})\n"
+            text += f"{icon} <b>{html.escape(item['nome'])}</b>: {qty_str} (Min: {soglia_str})\n"
 
     return text

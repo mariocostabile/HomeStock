@@ -35,11 +35,14 @@ def read_rows(cursor):
         rows.append(row)
     return rows
 
+def clean_name(name):
+    """Senza spazi doppi o a capo"""
+    return " ".join(name.split())
+
 def find_name(rows, name):
     """La riga con lo stesso nome, senza badare a maiuscole e spazi. Non può farlo SQL, che vede solo nomi cifrati"""
-    def key(text):
-        return " ".join(text.split()).casefold()
-    return next((row for row in rows if key(row["nome"]) == key(name)), None)
+    key = clean_name(name).casefold()
+    return next((row for row in rows if clean_name(row["nome"]).casefold() == key), None)
 
 def check_product_name(conn, owner_id, category_id, name, product_id=None):
     """Refused se un prodotto diverso da product_id ha già questo nome nella categoria"""
@@ -56,7 +59,7 @@ def check_limit(conn, table, owner_id, limit):
 def by_category_and_name(product):
     """Prima i prodotti senza categoria. L'ordine non può farlo SQL, che vede solo nomi cifrati"""
     category = product["nome_categoria"]
-    return category is not None, category or "", product["nome"]
+    return category is not None, (category or "").casefold(), product["nome"].casefold()
 
 def encrypt_old_names(conn):
     """Cifra i nomi rimasti in chiaro dalle versioni precedenti, dopo aver controllato la chiave"""
@@ -156,7 +159,7 @@ def add_category(owner_id, nome_categoria):
             return False
         check_limit(conn, "categorie", owner_id, constants.MAX_CATEGORIES)
         conn.execute("INSERT INTO categorie (owner_id, nome) VALUES (?, ?)",
-                     (owner_id, crypto.encrypt(owner_id, nome_categoria)))
+                     (owner_id, crypto.encrypt(owner_id, clean_name(nome_categoria))))
         conn.commit()
         return True
     finally:
@@ -167,7 +170,7 @@ def get_categories(owner_id):
     curs = conn.execute("SELECT * FROM categorie WHERE owner_id = ?", (owner_id,))
     result = read_rows(curs)
     conn.close()
-    return sorted(result, key=lambda category: category["nome"])
+    return sorted(result, key=lambda category: category["nome"].casefold())
 
 # --- LE FUNZIONI CHE TI MANCAVANO ---
 
@@ -188,7 +191,7 @@ def count_products_in_category(owner_id, cat_id):
     return count
 
 def update_category_name(owner_id, cat_id, new_name):
-    """Restituisce False se un'altra categoria ha già questo nome"""
+    """Restituisce False se un'altra categoria ha già questo nome. Refused se la categoria non c'è più"""
     conn = get_connection()
     try:
         conn.execute("BEGIN IMMEDIATE")
@@ -196,8 +199,10 @@ def update_category_name(owner_id, cat_id, new_name):
                               (owner_id, cat_id))
         if find_name(read_rows(others), new_name):
             return False
-        conn.execute("UPDATE categorie SET nome = ? WHERE id = ? AND owner_id = ?",
-                     (crypto.encrypt(owner_id, new_name), cat_id, owner_id))
+        curs = conn.execute("UPDATE categorie SET nome = ? WHERE id = ? AND owner_id = ?",
+                     (crypto.encrypt(owner_id, clean_name(new_name)), cat_id, owner_id))
+        if not curs.rowcount:
+            raise Refused("Categoria non trovata.")
         conn.commit()
         return True
     finally:
@@ -227,7 +232,7 @@ def add_product(owner_id, categoria_id, nome, quantita, soglia):
         curs = conn.execute('''
             INSERT INTO prodotti (owner_id, categoria_id, nome, quantita, soglia_minima)
             SELECT owner_id, id, ?, ?, ? FROM categorie WHERE id = ? AND owner_id = ?
-        ''', (crypto.encrypt(owner_id, nome), quantita, soglia, categoria_id, owner_id))
+        ''', (crypto.encrypt(owner_id, clean_name(nome)), quantita, soglia, categoria_id, owner_id))
         conn.commit()
         return curs.rowcount > 0
     finally:
@@ -265,7 +270,7 @@ def get_orphaned_products(owner_id):
     curs = conn.execute("SELECT * FROM prodotti WHERE owner_id = ? AND categoria_id IS NULL", (owner_id,))
     result = read_rows(curs)
     conn.close()
-    return result
+    return sorted(result, key=lambda product: product["nome"].casefold())
 
 # ==========================
 # SEZIONE MODIFICA PRODOTTI
@@ -277,7 +282,7 @@ def get_products_by_category(owner_id, category_id):
     curs = conn.execute(query, (category_id, owner_id))
     result = read_rows(curs)
     conn.close()
-    return result
+    return sorted(result, key=lambda product: product["nome"].casefold())
 
 def get_product_by_id(owner_id, product_id):
     conn = get_connection()
@@ -321,7 +326,7 @@ def rename_product(owner_id, product_id, new_name):
         if not product:
             return False
         check_product_name(conn, owner_id, product["categoria_id"], new_name, product["id"])
-        conn.execute("UPDATE prodotti SET nome = ? WHERE id = ?", (crypto.encrypt(owner_id, new_name), product["id"]))
+        conn.execute("UPDATE prodotti SET nome = ? WHERE id = ?", (crypto.encrypt(owner_id, clean_name(new_name)), product["id"]))
         conn.commit()
         return True
     finally:

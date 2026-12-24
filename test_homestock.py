@@ -3,6 +3,7 @@ import asyncio
 import datetime
 import json
 import os
+import re
 import runpy
 import sqlite3
 import subprocess
@@ -53,6 +54,11 @@ class FakeTelegram(BaseRequest):
         name = url.rsplit("/", 1)[1]
         params = request_data.parameters if request_data else {}
         self.calls.append((name, params))
+        if "text" in params:  # Telegram rifiuta i messaggi con HTML non valido e mostra i tag di quelli senza HTML
+            tags = re.findall(r"<(b|i|pre)>[^<>]*</\1>", params["text"])
+            clean = re.sub(r"</?(b|i|pre)>", "", params["text"])
+            valid = params.get("parse_mode") == "HTML" and len(tags) * 2 == len(re.findall(r"</?\w+>", params["text"]))
+            assert "<" not in clean and (valid or not tags) and "**" not in clean, params["text"]
         if name == "editMessageText" and self.edit_error:
             return 400, json.dumps({"ok": False, "description": self.edit_error}).encode()
         if self.blocked_by and params.get("chat_id") == self.blocked_by:
@@ -133,9 +139,9 @@ class BotTest(unittest.IsolatedAsyncioTestCase):
             await self.tap("menu_prodotti")
         self.exit.assert_not_called()
 
-    async def test_markdown_characters_in_names_are_escaped(self):
-        name = "a_b*c[d`"
-        escaped = r"a\_b\*c\[d\`"
+    async def test_special_characters_in_names_are_escaped(self):
+        name = "<b>a_b*c & d"
+        escaped = "&lt;b&gt;a_b*c &amp; d"
 
         await self.tap("add_cat")
         await self.write(name)
@@ -282,7 +288,7 @@ class BotTest(unittest.IsolatedAsyncioTestCase):
         self.assertIn("numero intero", self.shown())
         self.assertEqual(database.get_product_by_id(1, 1)["quantita"], 2)
         await self.write("12")
-        self.assertIn("Quantità: **12**", self.shown())
+        self.assertIn("Quantità: <b>12</b>", self.shown())
         self.assertEqual(database.get_product_by_id(1, 1)["quantita"], 12)
 
         await self.tap("act_stock_plus_1")
@@ -315,7 +321,7 @@ class BotTest(unittest.IsolatedAsyncioTestCase):
         await self.write("10000")
         self.assertIn("da 0 a 9999", self.shown())
         await self.write("5")
-        self.assertIn("Minimo: **5**", self.shown())
+        self.assertIn("Minimo: <b>5</b>", self.shown())
         product = database.get_product_by_id(1, 1)
         self.assertEqual((product["quantita"], product["soglia_minima"]), (2, 5))
 
@@ -349,7 +355,7 @@ class BotTest(unittest.IsolatedAsyncioTestCase):
         await self.write("latte")  # cambiare solo le maiuscole si può
         await self.tap("act_ren_1")
         await self.write("Latte_intero")
-        self.assertIn(r"Gestione: Latte\_intero", self.shown())
+        self.assertIn("Gestione: Latte_intero", self.shown())
         product = database.get_product_by_id(1, 1)
         self.assertEqual((product["nome"], product["quantita"], product["categoria_id"]), ("Latte_intero", 2, 1))
         self.assertNotIn(b"Latte_intero", self.raw_database())
@@ -358,6 +364,55 @@ class BotTest(unittest.IsolatedAsyncioTestCase):
         database.delete_product(1, 1)
         await self.write("Burro")
         self.assertIn("non trovato", self.shown())
+
+    async def test_names_are_stored_without_extra_spaces(self):
+        database.add_category(1, " Bagno\n piccolo ")
+        database.add_product(1, 2, "Carta  igienica", 1, 1)
+        database.rename_product(1, 1, " Latte   intero")
+        database.update_category_name(1, 1, "Cucina \n")
+        self.assertEqual([(p["nome_categoria"], p["nome"]) for p in database.get_products(1)],
+                         [("Bagno piccolo", "Carta igienica"), ("Cucina", "Latte intero")])
+
+    def test_order_ignores_case(self):
+        for name in ("bagno", "Dispensa"):
+            database.add_category(1, name)
+        for name in ("burro", "Pane"):
+            database.add_product(1, 1, name, 1, 1)
+        self.assertEqual([c["nome"] for c in database.get_categories(1)], ["bagno", "Cucina", "Dispensa"])
+        for products in (database.get_products(1), database.get_products_by_category(1, 1)):
+            self.assertEqual([p["nome"] for p in products], ["burro", "Latte", "Pane"])
+
+    async def test_same_words_everywhere(self):
+        await self.tap("mod_start")
+        for quantity, state, title in ((0, "🔴 Da comprare", "🔴 <b>Da comprare</b>"), (1, "🟡 Al minimo", "🟡 <b>Al minimo</b>"),
+                                       (2, "🟢 Ne hai abbastanza", "")):
+            database.update_product_quantity(1, 1, quantity)
+            await self.tap("mod_prod_1")
+            self.assertIn(state, self.shown())
+            await self.tap("show_shopping_list")
+            self.assertIn(title, self.shown())
+            await self.tap("mod_start")
+        database.delete_category(1, 1)
+        await self.tap("mod_prod_1")
+        self.assertIn("Senza Categoria", self.shown())
+
+    async def test_move_offers_only_other_categories(self):
+        await self.tap("mod_start")
+        await self.tap("act_move_start_1")
+        self.assertIn("altre categorie", self.shown())
+        database.add_category(1, "Bagno")
+        await self.tap("act_move_start_1")
+        self.assertEqual(self.buttons(), ["act_move_do_1_2", "mod_prod_1"])
+
+    async def test_rename_a_deleted_category(self):
+        await self.tap("edit_cat_list")
+        await self.tap("sel_edit_cat_1")
+        await self.tap("act_cat_rename")
+        database.add_category(1, "Bagno")
+        database.delete_category(1, 1)
+        await self.write("Cantina")
+        self.assertIn("non trovata", self.shown())
+        self.assertNotIn("completata", self.shown())
 
     async def test_same_product_twice_in_a_category(self):
         await self.tap("add_prod_start")
@@ -403,29 +458,42 @@ class BotTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_same_title_on_screen_and_in_chat(self):
         database.update_product_quantity(1, 1, 0)
-        for view, send, title in (("show_shopping_list", "print_shopping_list", "Lista della spesa"),
-                                  ("show_full_inventory", "print_full_inventory", "Inventario completo")):
+        for view, send, title in (("show_shopping_list", "print_shopping_list", "Lista della Spesa"),
+                                  ("show_full_inventory", "print_full_inventory", "Inventario Completo")):
             for button in (view, send):
                 with self.subTest(button=button):
                     await self.tap(button)
                     self.assertIn(title, self.shown())
-                    self.assertIn("🔴 **Latte**: 0 (Min: 1)", self.shown())
+                    self.assertIn("🔴 <b>Latte</b>: 0 (Min: 1)", self.shown())
 
     async def test_whatsapp_button_carries_the_list(self):
         database.add_product(1, 1, "a_b*c & d", 0, 1)
         for view in ("show_shopping_list", "show_full_inventory"):
             with self.subTest(view=view):
                 await self.tap(view)
-                url = next(b for b in self.buttons() if "wa.me" in b)
-                self.assertEqual(urlsplit(url)[:3], ("https", "wa.me", "/"))
+                url = next(b for b in self.buttons() if "api.whatsapp.com" in b)
+                self.assertEqual(urlsplit(url)[:3], ("https", "api.whatsapp.com", "/send"))
                 text = parse_qs(urlsplit(url).query)["text"][0]
                 self.assertIn("🔴 *a_b*c & d*: 0 (Min: 1)", text)
 
-    async def test_whatsapp_button_is_hidden_when_the_list_is_too_long(self):
+    async def test_long_lists_are_copied_by_hand_to_whatsapp(self):
         self.fill(100, quantity=0)
-        await self.tap("show_shopping_list")
-        self.assertNotIn("wa.me", str(self.buttons()))
-        self.assertIn("print_shopping_list", self.buttons())
+        database.add_product(1, 1, "a_b*c & d", 0, 1)
+        for view, button in (("show_shopping_list", "whatsapp_shopping_list"),
+                             ("show_full_inventory", "whatsapp_full_inventory")):
+            with self.subTest(view=view):
+                await self.tap(view)
+                self.assertEqual(self.buttons()[:2], [button.replace("whatsapp", "print"), button])
+                await self.tap(button)
+                sent = [p["text"] for name, p in FakeTelegram.calls if name == "sendMessage"]
+                self.assertIn("troppo lunga", sent[0])
+                self.assertIn("menu principale", sent[-1])
+                blocks = sent[1:-1]
+                for block in blocks:  # un tocco copia tutto il blocco
+                    self.assertRegex(block, r"\A<pre>[^<>]+</pre>\Z")
+                    self.assertLessEqual(len(block), 4096)
+                self.assertEqual("".join(blocks).count("Prodotto "), 100)
+                self.assertIn("🔴 *a_b*c &amp; d*: 0 (Min: 1)", "".join(blocks))
 
     async def test_empty_lists_cannot_be_sent(self):
         database.delete_product(1, 1)
@@ -477,7 +545,8 @@ class BotTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(database.count_products_in_category(2, 1), 0)
         database.update_product_quantity(2, 1, 99)
         database.update_product_threshold(2, 1, 99)
-        database.update_category_name(2, 1, "Rubata")
+        with self.assertRaises(database.Refused):
+            database.update_category_name(2, 1, "Rubata")
         self.assertFalse(database.rename_product(2, 1, "Rubato"))
         database.delete_category(2, 1)
         database.delete_product(2, 1)
@@ -570,7 +639,7 @@ class BotTest(unittest.IsolatedAsyncioTestCase):
         await self.write(too_long)
         self.assertIn("massimo 50 lettere", self.shown())
         await self.write(longest)
-        self.assertEqual([c["nome"] for c in database.get_categories(1)], ["Cucina", longest])
+        self.assertEqual([c["nome"] for c in database.get_categories(1)], [longest, "Cucina"])
 
         await self.tap("edit_cat_list")
         await self.tap("sel_edit_cat_1")
@@ -602,7 +671,7 @@ class BotTest(unittest.IsolatedAsyncioTestCase):
     async def test_short_lists_have_no_arrows(self):
         await self.tap("show_full_inventory")
         self.assertNotIn("pagina", self.shown())
-        self.assertEqual([b for b in self.buttons() if "wa.me" not in b], ["print_full_inventory", "main_menu"])
+        self.assertEqual([b for b in self.buttons() if "api.whatsapp.com" not in b], ["print_full_inventory", "main_menu"])
         await self.tap("mod_start")
         await self.tap("mod_cat_1")
         self.assertEqual(self.buttons(), ["mod_prod_1", "mod_start"])
@@ -843,7 +912,7 @@ class BotTest(unittest.IsolatedAsyncioTestCase):
             await asyncio.sleep(0.3)
         sent = {p["chat_id"]: p["text"] for name, p in FakeTelegram.calls if name == "sendMessage"}
         self.assertIn("Latte", sent[1])
-        self.assertIn("🔴 **Sapone**: 0 (Min: 1)", sent[2])
+        self.assertIn("🔴 <b>Sapone</b>: 0 (Min: 1)", sent[2])
         self.assertNotIn("Latte", sent[2])
 
     async def test_delete_all_data_removes_web_access(self):

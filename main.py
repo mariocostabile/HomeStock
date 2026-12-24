@@ -173,6 +173,7 @@ if __name__ == '__main__':
     # Prints
     app.add_handler(CallbackQueryHandler(products.print_shopping_list_text, pattern='^print_shopping_list$'))
     app.add_handler(CallbackQueryHandler(products.print_full_inventory_text, pattern='^print_full_inventory$'))
+    app.add_handler(CallbackQueryHandler(products.copy_for_whatsapp, pattern='^whatsapp_(shopping_list|full_inventory)$'))
 
     # Sempre per ultimi: rispondono a ciò che nessun altro ha gestito. Il testo solo in privato: nei gruppi si chiacchiera
     app.add_handler(CallbackQueryHandler(common.expired_button))
