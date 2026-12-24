@@ -60,9 +60,9 @@ def get_main_menu_keyboard():
 # --- INPUT ---
 
 def parse_quantity(text):
-    """Converte in numero ciò che scrive l'utente, anche con la virgola. ValueError se non è un numero da 0 in su."""
-    value = float(text.replace(',', '.'))
-    if not math.isfinite(value) or value < 0:
+    """Converte in numero ciò che scrive l'utente. ValueError se non è un numero intero da 0 in su."""
+    value = float(text)
+    if not text.strip().isdecimal() or not math.isfinite(value):
         raise ValueError(f"quantità non valida: {text}")
     return value
 

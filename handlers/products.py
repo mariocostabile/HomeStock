@@ -169,7 +169,7 @@ async def step_4_ask_threshold(update: Update, context: ContextTypes.DEFAULT_TYP
             # ERRORE: Non è un numero. Aggiungiamo il tasto indietro!
             keyboard = [[InlineKeyboardButton("🔙 Indietro", callback_data='back_to_step_2')]]
             await update.message.reply_text(
-                "⚠️ **Devi inserire un numero, da 0 in su!**\n(Es: 1 oppure 2,5)\n\nRiprova o torna indietro:",
+                "⚠️ **Devi inserire un numero intero, da 0 in su!**\n(Es: 1, 5, 10)\n\nRiprova o torna indietro:",
                 reply_markup=InlineKeyboardMarkup(keyboard),
                 parse_mode='Markdown'
             )
@@ -199,7 +199,7 @@ async def step_5_save_final(update: Update, context: ContextTypes.DEFAULT_TYPE):
         # ERRORE: Non è un numero. Aggiungiamo il tasto indietro!
         keyboard = [[InlineKeyboardButton("🔙 Indietro", callback_data='back_to_step_3')]]
         await update.message.reply_text(
-            "⚠️ **Devi inserire un numero, da 0 in su!**\nRiprova o torna indietro:",
+            "⚠️ **Devi inserire un numero intero, da 0 in su!**\nRiprova o torna indietro:",
             reply_markup=InlineKeyboardMarkup(keyboard),
             parse_mode='Markdown'
         )
@@ -336,7 +336,7 @@ async def save_typed_quantity(update: Update, context: ContextTypes.DEFAULT_TYPE
     except ValueError:
         keyboard = [[InlineKeyboardButton("🔙 Annulla", callback_data=f"mod_prod_{prod_id}")]]
         await update.message.reply_text(
-            "⚠️ **Devi inserire un numero, da 0 in su!**\n(Es: 1 oppure 2,5)\n\nRiprova o annulla:",
+            "⚠️ **Devi inserire un numero intero, da 0 in su!**\n(Es: 1, 5, 10)\n\nRiprova o annulla:",
             reply_markup=InlineKeyboardMarkup(keyboard), parse_mode='Markdown')
         return constants.INSERIMENTO_QUANTITA
 
