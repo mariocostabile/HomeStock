@@ -1,5 +1,6 @@
 from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup
 from telegram.ext import ContextTypes, ConversationHandler
+from telegram.helpers import escape_markdown
 import database
 import constants
 import utils
@@ -38,6 +39,7 @@ async def show_full_inventory(update: Update, context: ContextTypes.DEFAULT_TYPE
     markup = utils.create_smart_grid(buttons, back_button_data='main_menu')
 
     await query.edit_message_text(message_text, reply_markup=markup, parse_mode='Markdown')
+    return ConversationHandler.END
 
 
 async def show_shopping_list(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -60,6 +62,7 @@ async def show_shopping_list(update: Update, context: ContextTypes.DEFAULT_TYPE)
     markup = utils.create_smart_grid(buttons, back_button_data='main_menu')
 
     await query.edit_message_text(message_text, reply_markup=markup, parse_mode='Markdown')
+    return ConversationHandler.END
 
 
 # --- FUNZIONI DI STAMPA ---
@@ -144,14 +147,14 @@ async def step_3_ask_qty(update: Update, context: ContextTypes.DEFAULT_TYPE):
         context.user_data['temp_nome'] = update.message.text
         keyboard = [[InlineKeyboardButton("🔙 Indietro", callback_data='back_to_step_2')]]
         await update.message.reply_text(
-            f"Ok, **{context.user_data['temp_nome']}**.\n3️⃣ **Quantità attuale?**\n(Scrivi solo il numero)",
+            f"Ok, **{escape_markdown(context.user_data['temp_nome'])}**.\n3️⃣ **Quantità attuale?**\n(Scrivi solo il numero)",
             reply_markup=InlineKeyboardMarkup(keyboard), parse_mode='Markdown')
     elif update.callback_query:
         query = update.callback_query
         await query.answer()
         keyboard = [[InlineKeyboardButton("🔙 Indietro", callback_data='back_to_step_2')]]
         await query.edit_message_text(
-            f"Ok, **{context.user_data.get('temp_nome')}**.\n3️⃣ **Quantità attuale?**\n(Scrivi solo il numero)",
+            f"Ok, **{escape_markdown(context.user_data['temp_nome'])}**.\n3️⃣ **Quantità attuale?**\n(Scrivi solo il numero)",
             reply_markup=InlineKeyboardMarkup(keyboard), parse_mode='Markdown')
     return constants.QUANTITA_PRODOTTO
 
@@ -161,12 +164,12 @@ async def step_4_ask_threshold(update: Update, context: ContextTypes.DEFAULT_TYP
     if update.message:
         try:
             # Proviamo a convertire in numero
-            context.user_data['temp_qty'] = float(update.message.text)
+            context.user_data['temp_qty'] = utils.parse_quantity(update.message.text)
         except ValueError:
             # ERRORE: Non è un numero. Aggiungiamo il tasto indietro!
             keyboard = [[InlineKeyboardButton("🔙 Indietro", callback_data='back_to_step_2')]]
             await update.message.reply_text(
-                "⚠️ **Devi inserire un numero!**\n(Es: 1, 5, 10)\n\nRiprova o torna indietro:",
+                "⚠️ **Devi inserire un numero, da 0 in su!**\n(Es: 1 oppure 2,5)\n\nRiprova o torna indietro:",
                 reply_markup=InlineKeyboardMarkup(keyboard),
                 parse_mode='Markdown'
             )
@@ -191,12 +194,12 @@ async def step_4_ask_threshold(update: Update, context: ContextTypes.DEFAULT_TYP
 
 async def step_5_save_final(update: Update, context: ContextTypes.DEFAULT_TYPE):
     try:
-        input_soglia = float(update.message.text)
+        input_soglia = utils.parse_quantity(update.message.text)
     except ValueError:
         # ERRORE: Non è un numero. Aggiungiamo il tasto indietro!
         keyboard = [[InlineKeyboardButton("🔙 Indietro", callback_data='back_to_step_3')]]
         await update.message.reply_text(
-            "⚠️ **Devi inserire un numero!**\nRiprova o torna indietro:",
+            "⚠️ **Devi inserire un numero, da 0 in su!**\nRiprova o torna indietro:",
             reply_markup=InlineKeyboardMarkup(keyboard),
             parse_mode='Markdown'
         )
@@ -220,7 +223,7 @@ async def step_5_save_final(update: Update, context: ContextTypes.DEFAULT_TYPE):
     real_qty = int(qty) if qty.is_integer() else qty
     real_soglia = int(input_soglia) if input_soglia.is_integer() else input_soglia
 
-    msg = f"✅ **{context.user_data['temp_nome']}** aggiunto!\n(Stock: {real_qty} | Minimo: {real_soglia})"
+    msg = f"✅ **{escape_markdown(context.user_data['temp_nome'])}** aggiunto!\n(Stock: {real_qty} | Minimo: {real_soglia})"
 
     keyboard = [[InlineKeyboardButton("➕ Altro", callback_data='add_prod_start')],
                 [InlineKeyboardButton("🏠 Menu", callback_data='main_menu')]]
@@ -292,8 +295,8 @@ async def show_control_panel(query, prod):
         status = "🟢 OK"
 
     text = (
-        f"✏️ **Gestione: {prod['nome']}**\n"
-        f"📂 Categoria: {cat_name}\n"
+        f"✏️ **Gestione: {escape_markdown(prod['nome'])}**\n"
+        f"📂 Categoria: {escape_markdown(cat_name)}\n"
         f"----------------------------\n"
         f"📦 Quantità: **{qty_str}**\n"
         f"⚠️ Minimo: **{soglia_str}**\n"
@@ -368,6 +371,18 @@ async def manage_product_selection(update: Update, context: ContextTypes.DEFAULT
         action_type = parts[1]
 
         if action_type == "del":
+            prod = database.get_product_by_id(parts[2])
+            if not prod:
+                await query.answer("Errore: Prodotto non trovato.", show_alert=True)
+                return constants.MODIFICA_PRODOTTO
+            await query.answer()
+            keyboard = [[InlineKeyboardButton("🔙 Annulla", callback_data=f"mod_prod_{prod['id']}")],
+                        [InlineKeyboardButton("🗑️ Sì, elimina", callback_data=f"act_delok_{prod['id']}")]]
+            await query.edit_message_text(f"🗑️ **Eliminare {escape_markdown(prod['nome'])}?**",
+                                          reply_markup=InlineKeyboardMarkup(keyboard), parse_mode='Markdown')
+            return constants.MODIFICA_PRODOTTO
+
+        if action_type == "delok":
             prod_id = parts[2]
             database.delete_product(prod_id)
             await query.answer("🗑️ Prodotto eliminato!")

@@ -1,4 +1,7 @@
+import math
+
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup
+from telegram.helpers import escape_markdown
 
 
 # --- KEYBOARD GENERATORS ---
@@ -54,6 +57,16 @@ def get_main_menu_keyboard():
     return create_smart_grid(buttons)
 
 
+# --- INPUT ---
+
+def parse_quantity(text):
+    """Converte in numero ciò che scrive l'utente, anche con la virgola. ValueError se non è un numero da 0 in su."""
+    value = float(text.replace(',', '.'))
+    if not math.isfinite(value) or value < 0:
+        raise ValueError(f"quantità non valida: {text}")
+    return value
+
+
 # --- FORMATTING ---
 
 def format_inventory_message(products, title="📋 Elenco Prodotti", shopping_list_mode=False):
@@ -95,7 +108,7 @@ def format_inventory_message(products, title="📋 Elenco Prodotti", shopping_li
                     # Rimuove .0 se è intero
                     qty_str = f"{int(item['quantita'])}" if item['quantita'].is_integer() else f"{item['quantita']}"
                     # FORMATO: "🔴 Nome: Quantità"
-                    text += f"🔴 **{item['nome']}**: {qty_str}\n"
+                    text += f"🔴 **{escape_markdown(item['nome'])}**: {qty_str}\n"
 
         # 2. Sezione OPZIONALI (Gialli)
         if yellow_list:
@@ -111,7 +124,7 @@ def format_inventory_message(products, title="📋 Elenco Prodotti", shopping_li
                     # Rimuove .0 se è intero
                     qty_str = f"{int(item['quantita'])}" if item['quantita'].is_integer() else f"{item['quantita']}"
                     # FORMATO: "🟡 Nome: Quantità"
-                    text += f"🟡 **{item['nome']}**: {qty_str}\n"
+                    text += f"🟡 **{escape_markdown(item['nome'])}**: {qty_str}\n"
 
         return text
 
@@ -124,7 +137,7 @@ def format_inventory_message(products, title="📋 Elenco Prodotti", shopping_li
         grouped[cat].append(p)
 
     for category, items in grouped.items():
-        text += f"\n📂 **{category}**\n"
+        text += f"\n📂 **{escape_markdown(category)}**\n"
         for item in items:
             qty = item['quantita']
             soglia = item['soglia_minima']
@@ -141,6 +154,6 @@ def format_inventory_message(products, title="📋 Elenco Prodotti", shopping_li
             soglia_str = f"{int(soglia)}" if soglia.is_integer() else f"{soglia}"
 
             # FORMATO INVENTARIO: "🔴 Nome: Quantità (Min: Soglia)"
-            text += f"{icon} **{item['nome']}**: {qty_str} (Min: {soglia_str})\n"
+            text += f"{icon} **{escape_markdown(item['nome'])}**: {qty_str} (Min: {soglia_str})\n"
 
     return text
