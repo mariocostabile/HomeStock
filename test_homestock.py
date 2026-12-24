@@ -245,6 +245,42 @@ class BotTest(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(database.get_category_by_id(1))
         self.assertIsNone(database.get_product_by_id(1)["categoria_id"])
 
+    # Quantità scritta da tastiera
+
+    async def test_type_quantity(self):
+        await self.tap("mod_start")
+        await self.tap("mod_prod_1")
+        self.assertIn("act_qty_1", self.buttons())
+        await self.tap("act_qty_1")
+        self.assertIn("Latte", self.shown())
+        await self.write("-4")
+        self.assertIn("da 0 in su", self.shown())
+        self.assertEqual(database.get_product_by_id(1)["quantita"], 2)
+        await self.write("12,5")
+        self.assertIn("Quantità: **12.5**", self.shown())
+        self.assertEqual(database.get_product_by_id(1)["quantita"], 12.5)
+
+        await self.tap("act_stock_plus_1")
+        self.assertEqual(database.get_product_by_id(1)["quantita"], 13.5)
+
+    async def test_cancel_typed_quantity(self):
+        await self.tap("mod_start")
+        await self.tap("mod_prod_1")
+        await self.tap("act_qty_1")
+        self.assertEqual(self.buttons(), ["mod_prod_1"])
+        await self.tap("mod_prod_1")
+        self.assertIn("Gestione: Latte", self.shown())
+        await self.write("9")
+        self.assertEqual(database.get_product_by_id(1)["quantita"], 2)
+
+    async def test_typed_quantity_for_a_deleted_product(self):
+        await self.tap("mod_start")
+        await self.tap("mod_prod_1")
+        await self.tap("act_qty_1")
+        database.delete_product(1)
+        await self.write("9")
+        self.assertIn("non trovato", self.shown())
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -275,7 +275,7 @@ async def show_move_category_selection(query, context, prod_id):
                                   parse_mode='Markdown')
 
 
-async def show_control_panel(query, prod):
+def build_control_panel(prod):
     qty = prod['quantita']
     soglia = prod['soglia_minima']
     qty_str = f"{int(qty)}" if qty.is_integer() else f"{qty}"
@@ -306,16 +306,44 @@ async def show_control_panel(query, prod):
     keyboard = [
         [InlineKeyboardButton("➖ Stock", callback_data=f"act_stock_minus_{prod['id']}"),
          InlineKeyboardButton("Stock ➕", callback_data=f"act_stock_plus_{prod['id']}")],
+        [InlineKeyboardButton("🔢 Inserisci quantità", callback_data=f"act_qty_{prod['id']}")],
         [InlineKeyboardButton("➖ Minimo", callback_data=f"act_thr_minus_{prod['id']}"),
          InlineKeyboardButton("Minimo ➕", callback_data=f"act_thr_plus_{prod['id']}")],
         [InlineKeyboardButton("📂 Sposta in Categoria", callback_data=f"act_move_start_{prod['id']}")],
         [InlineKeyboardButton("🗑️ Elimina Prodotto", callback_data=f"act_del_{prod['id']}")],
         [InlineKeyboardButton("🔙 Indietro", callback_data="back_to_prod_list")]
     ]
+    return text, InlineKeyboardMarkup(keyboard)
+
+
+async def show_control_panel(query, prod):
+    text, markup = build_control_panel(prod)
     try:
-        await query.edit_message_text(text, reply_markup=InlineKeyboardMarkup(keyboard), parse_mode='Markdown')
+        await query.edit_message_text(text, reply_markup=markup, parse_mode='Markdown')
     except Exception:
         pass
+
+
+async def save_typed_quantity(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    prod_id = context.user_data['qty_prod_id']
+    try:
+        new_val = utils.parse_quantity(update.message.text)
+    except ValueError:
+        keyboard = [[InlineKeyboardButton("🔙 Annulla", callback_data=f"mod_prod_{prod_id}")]]
+        await update.message.reply_text(
+            "⚠️ **Devi inserire un numero, da 0 in su!**\n(Es: 1 oppure 2,5)\n\nRiprova o annulla:",
+            reply_markup=InlineKeyboardMarkup(keyboard), parse_mode='Markdown')
+        return constants.INSERIMENTO_QUANTITA
+
+    database.update_product_quantity(prod_id, new_val)
+    prod = database.get_product_by_id(prod_id)
+    if not prod:
+        await update.message.reply_text("⚠️ Prodotto non trovato.", reply_markup=utils.get_main_menu_keyboard())
+        return ConversationHandler.END
+
+    text, markup = build_control_panel(prod)
+    await update.message.reply_text(text, reply_markup=markup, parse_mode='Markdown')
+    return constants.MODIFICA_PRODOTTO
 
 
 async def start_modify_flow(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -389,6 +417,19 @@ async def manage_product_selection(update: Update, context: ContextTypes.DEFAULT
             cat_id = context.user_data.get('current_mod_cat_id')
             await list_products_for_category(query, context, cat_id)
             return constants.MODIFICA_PRODOTTO
+
+        if action_type == "qty":
+            prod = database.get_product_by_id(parts[2])
+            if not prod:
+                await query.answer("Errore: Prodotto non trovato.", show_alert=True)
+                return constants.MODIFICA_PRODOTTO
+            await query.answer()
+            context.user_data['qty_prod_id'] = prod['id']
+            keyboard = [[InlineKeyboardButton("🔙 Annulla", callback_data=f"mod_prod_{prod['id']}")]]
+            await query.edit_message_text(
+                f"🔢 **Quantità attuale di {escape_markdown(prod['nome'])}?**\n(Scrivi solo il numero)",
+                reply_markup=InlineKeyboardMarkup(keyboard), parse_mode='Markdown')
+            return constants.INSERIMENTO_QUANTITA
 
         if action_type == "move" and parts[2] == "start":
             prod_id = parts[3]
