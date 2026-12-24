@@ -15,7 +15,7 @@ function show(view, message = "") {
   for (const id of ["login", "choose", "home"]) $(id).hidden = id !== view;
   if (view !== "home") {
     $("title").textContent = document.title = "HomeStock";
-    $("back").hidden = $("where").hidden = $("logout").hidden = true;
+    $("back").hidden = $("where").hidden = $("inventories").hidden = $("logout").hidden = true;
   }
   $("rail").hidden = view !== "home" || !look.kitchen;
   say(message, true);
@@ -110,7 +110,7 @@ async function load() {
 }
 
 // In coda dopo le modifiche in corso, che riguardano l'inventario di prima
-function openInventory(group) {
+function openInventory(group, hash = "#/") {
   say("Apro l'inventario…");
   queue = queue.then(async () => {
     const result = await call("inventory", undefined, group);
@@ -121,7 +121,7 @@ function openInventory(group) {
     }
     remember(group);
     state = result;
-    go("#/");
+    go(hash);
   });
 }
 
@@ -488,7 +488,7 @@ function keypad(product, name, back) {
 
 function more() {
   origin = "";
-  return ["Altro", "", state.groups.length ? inventoryChoice() : null, settings(),
+  return ["Altro", "", settings(),
     el("div", { className: "actions" }, sendButtons("inventory")), installButton()];
 }
 
@@ -584,6 +584,21 @@ function inventoryChoice() {
   return el("label", {}, "Inventario", choice);
 }
 
+// Nella modalità Tablet in cucina basta un tocco, e si resta nella sezione in cui si è
+function inventoryButtons(section) {
+  const hash = "#/" + (["shopping", "categories", "inventory"].includes(section) ? section : "products");
+  return [{ id: null, title: "🏠 Personale" }, ...state.groups.map(({ id, title }) => ({ id, title: "👥 " + title }))]
+    .map(({ id, title }) => {
+      const node = button(title, () => {
+        if (id === state.group) return;
+        play("ok");
+        openInventory(id, hash);
+      }, "button");
+      node.setAttribute("aria-pressed", String(id === state.group));
+      return node;
+    });
+}
+
 // Il browser avvisa se HomeStock si può installare come applicazione
 let installer = null;
 const installButton = () => installer && button("📲 Installa HomeStock", async () => {
@@ -645,23 +660,27 @@ function render() {
   document.title = back ? `${title} · HomeStock` : title;
   $("back").hidden = !back;
   $("back").href = back;
-  // Nel menu e in Altro lo dice già la scelta dell'inventario
-  const choosing = look.kitchen ? name === "more" : !back;
-  $("where").hidden = choosing || state.group === null;
+  // Il nome del gruppo non serve dove c'è già la scelta dell'inventario
+  const main = look.kitchen ? name === "more" : !back;
+  const picking = look.kitchen && !back && name !== "more" && state.groups.length > 0;
+  $("where").hidden = picking || state.group === null || !look.kitchen && main;
+  $("inventories").hidden = !picking;
+  morph($("inventories"), picking ? inventoryButtons(name) : []);
   $("where").textContent = "👥 " + (state.groups.find(({ id }) => id === state.group)?.title ?? "Gruppo");
-  $("logout").hidden = !choosing;
+  $("logout").hidden = !main;
   for (const section of $("rail").children) {
     if (section.hash === "#/" + (sections[name] ?? "products")) section.setAttribute("aria-current", "true");
     else section.removeAttribute("aria-current");
   }
   const nodes = content.flat(Infinity).filter(node => node !== null);
-  const wanted = location.hash + look.kitchen;
+  const wanted = location.hash + look.kitchen + state.group;
   if (drawn === wanted) {
     morph($("home"), nodes);
   } else {
     drawn = wanted;
     $("home").replaceChildren(...nodes);
     move($("home"), { opacity: 0, transform: "translateY(14px)" }, 260);
+    if (picking) $("inventories").querySelector("[aria-pressed=true]")?.scrollIntoView({ block: "nearest", inline: "nearest" });
   }
   if (focused) $(focused)?.focus({ preventScroll: true });
 }
