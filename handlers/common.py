@@ -16,7 +16,7 @@ La lista della spesa si prepara da sola con i prodotti 🟡 e 🔴.
 
 👥 In un gruppo l'inventario è di tutti i membri.
 
-/start apre il menu"""
+/start avvia il bot"""
 
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -35,7 +35,7 @@ async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 
 async def unexpected_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    await update.message.reply_text("Scrivi /start per aprire il menu, /help per sapere come funziona.")
+    await update.message.reply_text("Scrivi /start per avviare il bot, /help per sapere come funziona.")
 
 
 async def expired_button(update: Update, context: ContextTypes.DEFAULT_TYPE):
