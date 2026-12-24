@@ -1,6 +1,7 @@
+from html import escape
+
 from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup
 from telegram.ext import ContextTypes, ConversationHandler, MessageHandler, filters
-from telegram.helpers import escape_markdown
 import database
 import constants
 import utils
@@ -15,12 +16,12 @@ async def menu_categorie(update: Update, context: ContextTypes.DEFAULT_TYPE):
     owner_id = update.effective_chat.id
     categorie = database.get_categories(owner_id)
 
-    text = "📂 **Gestione Categorie**\n\nEcco le categorie di questo inventario:"
+    text = "📂 <b>Gestisci Categorie</b>\n\nEcco le categorie di questo inventario:"
     if not categorie:
-        text += "\n_Nessuna categoria presente._"
+        text += "\n<i>Nessuna categoria presente.</i>"
     else:
         for cat in categorie:
-            text += f"\n• {escape_markdown(cat['nome'])}"
+            text += f"\n• {escape(cat['nome'])}"
 
     buttons = [
         InlineKeyboardButton("➕ Nuova Categoria", callback_data='add_cat'),
@@ -29,7 +30,7 @@ async def menu_categorie(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     markup = utils.create_smart_grid(buttons, back_button_data='main_menu', cols=1)
 
-    await query.edit_message_text(text, reply_markup=markup, parse_mode='Markdown')
+    await query.edit_message_text(text, reply_markup=markup, parse_mode='HTML')
     return ConversationHandler.END
 
 
@@ -44,8 +45,8 @@ async def ask_category_name(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return ConversationHandler.END
 
     keyboard = [[InlineKeyboardButton("🔙 Indietro", callback_data='back_to_cat_menu')]]
-    await query.edit_message_text("✍️ **Scrivi il nome della categoria:**", reply_markup=InlineKeyboardMarkup(keyboard),
-                                  parse_mode='Markdown')
+    await query.edit_message_text("✍️ <b>Scrivi il nome della categoria:</b>", reply_markup=InlineKeyboardMarkup(keyboard),
+                                  parse_mode='HTML')
     return constants.INSERIMENTO_NOME_CATEGORIA
 
 
@@ -58,16 +59,16 @@ async def save_category(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     try:
         if database.add_category(owner_id, nome):
-            msg = f"✅ Categoria **{escape_markdown(nome)}** creata!"
+            msg = f"✅ Categoria <b>{escape(nome)}</b> creata!"
         else:
-            msg = f"❌ La categoria **{escape_markdown(nome)}** esiste già!"
+            msg = f"❌ La categoria <b>{escape(nome)}</b> esiste già!"
     except database.Refused as e:
         msg = f"⚠️ {e}"
 
     buttons = [InlineKeyboardButton("➕ Ancora una", callback_data='add_cat')]
     markup = utils.create_smart_grid(buttons, back_button_data='back_to_cat_menu')
 
-    await update.message.reply_text(msg, reply_markup=markup, parse_mode='Markdown')
+    await update.message.reply_text(msg, reply_markup=markup, parse_mode='HTML')
     return constants.SCELTA_DOPO_CATEGORIA
 
 
@@ -83,7 +84,7 @@ async def list_categories_for_edit(update: Update, context: ContextTypes.DEFAULT
     categorie = database.get_categories(chat_id)
     flash_message = context.user_data.pop('flash_msg', None)
 
-    base_text = "✏️ **Quale categoria vuoi modificare?**"
+    base_text = "✏️ <b>Quale categoria vuoi modificare?</b>"
     text = f"{flash_message}\n\n{base_text}" if flash_message else base_text
 
     if not categorie:
@@ -103,11 +104,11 @@ async def list_categories_for_edit(update: Update, context: ContextTypes.DEFAULT
     if query:
         await query.answer()
         try:
-            await query.edit_message_text(text, reply_markup=markup, parse_mode='Markdown')
+            await query.edit_message_text(text, reply_markup=markup, parse_mode='HTML')
         except Exception:
-            await query.message.reply_text(text, reply_markup=markup, parse_mode='Markdown')
+            await query.message.reply_text(text, reply_markup=markup, parse_mode='HTML')
     else:
-        await update.message.reply_text(text, reply_markup=markup, parse_mode='Markdown')
+        await update.message.reply_text(text, reply_markup=markup, parse_mode='HTML')
 
     return constants.MODIFICA_CATEGORIA
 
@@ -123,7 +124,7 @@ async def render_category_panel(query, cat_id):
     n_prod = database.count_products_in_category(owner_id, cat_id)
 
     text = (
-        f"📂 **Modifica: {escape_markdown(cat['nome'])}**\n"
+        f"📂 <b>Modifica: {escape(cat['nome'])}</b>\n"
         f"Contiene {n_prod} prodotti.\n\n"
         f"Cosa vuoi fare?"
     )
@@ -134,7 +135,7 @@ async def render_category_panel(query, cat_id):
     ]
     markup = utils.create_smart_grid(buttons, back_button_data='edit_cat_list')
 
-    await query.edit_message_text(text, reply_markup=markup, parse_mode='Markdown')
+    await query.edit_message_text(text, reply_markup=markup, parse_mode='HTML')
     return True
 
 
@@ -167,26 +168,26 @@ async def handle_category_actions(update: Update, context: ContextTypes.DEFAULT_
         if not cat:
             return await list_categories_for_edit(update, context)
         await query.answer()
-        text = f"🗑️ **Eliminare {escape_markdown(cat['nome'])}?**"
+        text = f"🗑️ <b>Eliminare {escape(cat['nome'])}?</b>"
         n_prod = database.count_products_in_category(owner_id, cat_id)
         if n_prod:
             text += f"\nProdotti che finiranno in \"Senza Categoria\": {n_prod}"
         # L'ID sta nel bottone: la conferma elimina sempre la categoria mostrata qui
         keyboard = [[InlineKeyboardButton("🔙 Annulla", callback_data='back_to_cat_panel')],
                     [InlineKeyboardButton("🗑️ Sì, elimina", callback_data=f"act_cat_delok_{cat['id']}")]]
-        await query.edit_message_text(text, reply_markup=InlineKeyboardMarkup(keyboard), parse_mode='Markdown')
+        await query.edit_message_text(text, reply_markup=InlineKeyboardMarkup(keyboard), parse_mode='HTML')
         return constants.AZIONI_CATEGORIA
 
     if action.startswith('act_cat_delok_'):
         database.delete_category(owner_id, action.split("_")[-1])
-        context.user_data['flash_msg'] = "🗑️ **Categoria eliminata con successo!**"
+        context.user_data['flash_msg'] = "🗑️ <b>Categoria eliminata con successo!</b>"
         return await list_categories_for_edit(update, context)
 
     if action == 'act_cat_rename':
         await query.answer()
         keyboard = [[InlineKeyboardButton("🔙 Annulla", callback_data='back_to_cat_panel')]]
-        await query.edit_message_text("✍️ **Scrivi il nuovo nome:**", reply_markup=InlineKeyboardMarkup(keyboard),
-                                      parse_mode='Markdown')
+        await query.edit_message_text("✍️ <b>Scrivi il nuovo nome:</b>", reply_markup=InlineKeyboardMarkup(keyboard),
+                                      parse_mode='HTML')
         return constants.RINOMINA_CATEGORIA
 
     if action == 'back_to_cat_panel':
@@ -202,8 +203,13 @@ async def save_renamed_category(update: Update, context: ContextTypes.DEFAULT_TY
     new_name = update.message.text
     cat_id = context.user_data['edit_cat_id']
 
-    if database.update_category_name(update.effective_chat.id, cat_id, new_name):
-        context.user_data['flash_msg'] = f"✅ Rinomina completata: **{escape_markdown(new_name)}**"
+    try:
+        renamed = database.update_category_name(update.effective_chat.id, cat_id, new_name)
+    except database.Refused as e:
+        context.user_data['flash_msg'] = f"⚠️ {e}"
+        return await list_categories_for_edit(update, context)
+    if renamed:
+        context.user_data['flash_msg'] = f"✅ Rinomina completata: <b>{escape(new_name)}</b>"
         return await list_categories_for_edit(update, context)
     else:
         keyboard = [[InlineKeyboardButton("🔙 Annulla", callback_data='back_to_cat_panel')]]

@@ -1,11 +1,11 @@
 import asyncio
 import logging
 import math
+from html import escape
 
 from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup
 from telegram.error import TelegramError
 from telegram.ext import ContextTypes, ConversationHandler
-from telegram.helpers import escape_markdown
 import accounts
 import database
 import constants
@@ -25,8 +25,8 @@ async def menu_prodotti(update: Update, context: ContextTypes.DEFAULT_TYPE):
     ]
     markup = utils.create_smart_grid(buttons, back_button_data='main_menu')
 
-    await query.edit_message_text("🛒 **Gestione Prodotti**\nQui puoi aggiungere o modificare le scorte.",
-                                  reply_markup=markup, parse_mode='Markdown')
+    await query.edit_message_text("🛒 <b>Gestisci Prodotti</b>\nQui puoi aggiungere o modificare le scorte.",
+                                  reply_markup=markup, parse_mode='HTML')
     return ConversationHandler.END
 
 
@@ -38,7 +38,7 @@ async def show_page(query, text, prefix, buttons):
     page = min(int(query.data.removeprefix(prefix).strip("_") or 0), len(pages) - 1)
     markup = utils.create_smart_grid(buttons, back_button_data='main_menu',
                                      arrows=utils.create_arrows(prefix, page, len(pages)))
-    await query.edit_message_text(pages[page], reply_markup=markup, parse_mode='Markdown')
+    await query.edit_message_text(pages[page], reply_markup=markup, parse_mode='HTML')
 
 
 async def show_full_inventory(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -52,7 +52,7 @@ async def show_full_inventory(update: Update, context: ContextTypes.DEFAULT_TYPE
     # shopping_list_mode=False (default) -> Inventario standard
     message_text = utils.format_inventory_message(products)
 
-    buttons = utils.create_send_buttons(message_text, 'print_full_inventory') if products else []
+    buttons = utils.create_send_buttons(message_text, 'print_full_inventory', 'whatsapp_full_inventory') if products else []
     await show_page(query, message_text, 'show_full_inventory', buttons)
     return ConversationHandler.END
 
@@ -67,12 +67,12 @@ async def show_shopping_list(update: Update, context: ContextTypes.DEFAULT_TYPE)
     products = database.get_low_stock_products(owner_id)
 
     if not products:
-        message_text = "🎉 **Ottimo! Hai tutto quello che ti serve.**"
+        message_text = "🎉 <b>Ottimo! Hai tutto quello che ti serve.</b>"
         buttons = []
     else:
         # shopping_list_mode=True -> Divide Rossi e Gialli
         message_text = utils.format_inventory_message(products, shopping_list_mode=True)
-        buttons = utils.create_send_buttons(message_text, 'print_shopping_list')
+        buttons = utils.create_send_buttons(message_text, 'print_shopping_list', 'whatsapp_shopping_list')
 
     await show_page(query, message_text, 'show_shopping_list', buttons)
     return ConversationHandler.END
@@ -84,15 +84,26 @@ async def send_list(bot, chat_id, shopping_list_mode):
     get = database.get_low_stock_products if shopping_list_mode else database.get_products
     message_text = utils.format_inventory_message(get(chat_id), shopping_list_mode)
     for page in utils.split_pages(message_text):
-        await bot.send_message(chat_id=chat_id, text=page, parse_mode='Markdown')
+        await bot.send_message(chat_id=chat_id, text=page, parse_mode='HTML')
 
 
-async def send_list_and_menu(update, context, shopping_list_mode):
+async def send_list_to_copy(bot, chat_id, shopping_list_mode):
+    """Un bot può mettere negli appunti al massimo 256 caratteri: la lista va in un blocco che si copia con un tocco"""
+    get = database.get_low_stock_products if shopping_list_mode else database.get_products
+    message_text = utils.format_inventory_message(get(chat_id), shopping_list_mode)
+    await bot.send_message(chat_id=chat_id, text="💬 La lista è troppo lunga per il link. Tocca il testo qui sotto per "
+                                                 "copiarlo, poi incollalo tu su WhatsApp.")
+    for page in utils.split_pages(message_text):
+        text, _ = utils.whatsapp_message(page)
+        await bot.send_message(chat_id=chat_id, text=f"<pre>{escape(text, quote=False)}</pre>", parse_mode='HTML')
+
+
+async def send_list_and_menu(update, context, shopping_list_mode, send=send_list):
     query = update.callback_query
     chat_id = update.effective_chat.id
     await query.answer()
     await query.message.delete()
-    await send_list(context.bot, chat_id, shopping_list_mode)
+    await send(context.bot, chat_id, shopping_list_mode)
     await context.bot.send_message(chat_id=chat_id, text="Eccoci tornati al menu principale.",
                                    reply_markup=utils.get_main_menu_keyboard())
 
@@ -103,6 +114,10 @@ async def print_shopping_list_text(update: Update, context: ContextTypes.DEFAULT
 
 async def print_full_inventory_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await send_list_and_menu(update, context, shopping_list_mode=False)
+
+
+async def copy_for_whatsapp(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    await send_list_and_menu(update, context, update.callback_query.data == 'whatsapp_shopping_list', send_list_to_copy)
 
 
 async def send_requested_lists(bot):
@@ -147,7 +162,7 @@ async def step_1_ask_category(update: Update, context: ContextTypes.DEFAULT_TYPE
     markup = utils.create_smart_grid(buttons, back_button_data='menu_prodotti')
 
     if query.message:
-        await query.edit_message_text("1️⃣ **Scegli la categoria:**", reply_markup=markup, parse_mode='Markdown')
+        await query.edit_message_text("1️⃣ <b>Scegli la categoria:</b>", reply_markup=markup, parse_mode='HTML')
     return constants.SCELTA_CATEGORIA_PRODOTTO
 
 
@@ -158,8 +173,8 @@ async def step_2_ask_name(update: Update, context: ContextTypes.DEFAULT_TYPE):
         context.user_data['temp_cat_id'] = query.data.split("_")[2]
 
     keyboard = [[InlineKeyboardButton("🔙 Indietro", callback_data='back_to_step_1')]]
-    await query.edit_message_text("2️⃣ **Come si chiama il prodotto?**", reply_markup=InlineKeyboardMarkup(keyboard),
-                                  parse_mode='Markdown')
+    await query.edit_message_text("2️⃣ <b>Come si chiama il prodotto?</b>", reply_markup=InlineKeyboardMarkup(keyboard),
+                                  parse_mode='HTML')
     return constants.NOME_PRODOTTO
 
 
@@ -176,15 +191,15 @@ async def step_3_ask_qty(update: Update, context: ContextTypes.DEFAULT_TYPE):
         context.user_data['temp_nome'] = update.message.text
         keyboard = [[InlineKeyboardButton("🔙 Indietro", callback_data='back_to_step_2')]]
         await update.message.reply_text(
-            f"Ok, **{escape_markdown(context.user_data['temp_nome'])}**.\n3️⃣ **Quantità attuale?**\n(Scrivi solo il numero)",
-            reply_markup=InlineKeyboardMarkup(keyboard), parse_mode='Markdown')
+            f"Ok, <b>{escape(context.user_data['temp_nome'])}</b>.\n3️⃣ <b>Quantità attuale?</b>\n(Scrivi solo il numero)",
+            reply_markup=InlineKeyboardMarkup(keyboard), parse_mode='HTML')
     elif update.callback_query:
         query = update.callback_query
         await query.answer()
         keyboard = [[InlineKeyboardButton("🔙 Indietro", callback_data='back_to_step_2')]]
         await query.edit_message_text(
-            f"Ok, **{escape_markdown(context.user_data['temp_nome'])}**.\n3️⃣ **Quantità attuale?**\n(Scrivi solo il numero)",
-            reply_markup=InlineKeyboardMarkup(keyboard), parse_mode='Markdown')
+            f"Ok, <b>{escape(context.user_data['temp_nome'])}</b>.\n3️⃣ <b>Quantità attuale?</b>\n(Scrivi solo il numero)",
+            reply_markup=InlineKeyboardMarkup(keyboard), parse_mode='HTML')
     return constants.QUANTITA_PRODOTTO
 
 
@@ -198,25 +213,25 @@ async def step_4_ask_threshold(update: Update, context: ContextTypes.DEFAULT_TYP
             # ERRORE: Non è un numero. Aggiungiamo il tasto indietro!
             keyboard = [[InlineKeyboardButton("🔙 Indietro", callback_data='back_to_step_2')]]
             await update.message.reply_text(
-                f"⚠️ **Devi inserire un numero intero, da 0 a {constants.MAX_QUANTITY}!**\n(Es: 1, 5, 10)\n\nRiprova o torna indietro:",
+                f"⚠️ <b>Devi inserire un numero intero, da 0 a {constants.MAX_QUANTITY}!</b>\n(Es: 1, 5, 10)\n\nRiprova o torna indietro:",
                 reply_markup=InlineKeyboardMarkup(keyboard),
-                parse_mode='Markdown'
+                parse_mode='HTML'
             )
             # Rimaniamo nello stato QUANTITA_PRODOTTO finché non inserisce giusto o torna indietro
             return constants.QUANTITA_PRODOTTO
 
         # Se è andato tutto bene, procediamo a chiedere la soglia
         keyboard = [[InlineKeyboardButton("🔙 Indietro", callback_data='back_to_step_3')]]
-        await update.message.reply_text("4️⃣ **Quantità Minima?**\n(Da questo numero in giù finisce nella lista della spesa)",
-                                        reply_markup=InlineKeyboardMarkup(keyboard), parse_mode='Markdown')
+        await update.message.reply_text("4️⃣ <b>Minimo da tenere in casa?</b>\n(Da questo numero in giù finisce nella lista della spesa)",
+                                        reply_markup=InlineKeyboardMarkup(keyboard), parse_mode='HTML')
 
     # Caso callback (Tasto Indietro premuto dallo step successivo)
     elif update.callback_query:
         query = update.callback_query
         await query.answer()
         keyboard = [[InlineKeyboardButton("🔙 Indietro", callback_data='back_to_step_3')]]
-        await query.edit_message_text("4️⃣ **Quantità Minima?**", reply_markup=InlineKeyboardMarkup(keyboard),
-                                      parse_mode='Markdown')
+        await query.edit_message_text("4️⃣ <b>Minimo da tenere in casa?</b>", reply_markup=InlineKeyboardMarkup(keyboard),
+                                      parse_mode='HTML')
 
     return constants.SOGLIA_PRODOTTO
 
@@ -228,9 +243,9 @@ async def step_5_save_final(update: Update, context: ContextTypes.DEFAULT_TYPE):
         # ERRORE: Non è un numero. Aggiungiamo il tasto indietro!
         keyboard = [[InlineKeyboardButton("🔙 Indietro", callback_data='back_to_step_3')]]
         await update.message.reply_text(
-            f"⚠️ **Devi inserire un numero intero, da 0 a {constants.MAX_QUANTITY}!**\nRiprova o torna indietro:",
+            f"⚠️ <b>Devi inserire un numero intero, da 0 a {constants.MAX_QUANTITY}!</b>\nRiprova o torna indietro:",
             reply_markup=InlineKeyboardMarkup(keyboard),
-            parse_mode='Markdown'
+            parse_mode='HTML'
         )
         return constants.SOGLIA_PRODOTTO
 
@@ -260,12 +275,12 @@ async def step_5_save_final(update: Update, context: ContextTypes.DEFAULT_TYPE):
     real_qty = int(qty) if qty.is_integer() else qty
     real_soglia = int(input_soglia) if input_soglia.is_integer() else input_soglia
 
-    msg = f"✅ **{escape_markdown(context.user_data['temp_nome'])}** aggiunto!\n(Quantità: {real_qty} | Minimo: {real_soglia})"
+    msg = f"✅ <b>{escape(context.user_data['temp_nome'])}</b> aggiunto!\n(Quantità: {real_qty} | Minimo: {real_soglia})"
 
     keyboard = [[InlineKeyboardButton("➕ Altro", callback_data='add_prod_start')],
                 [InlineKeyboardButton("🏠 Menu", callback_data='main_menu')]]
 
-    await update.message.reply_text(msg, reply_markup=InlineKeyboardMarkup(keyboard), parse_mode='Markdown')
+    await update.message.reply_text(msg, reply_markup=InlineKeyboardMarkup(keyboard), parse_mode='HTML')
     return constants.FINE_PRODOTTO
 
 
@@ -296,17 +311,18 @@ async def list_products_for_category(query, context, cat_id):
 
     if total_pages > 1:
         title += f" (pagina {page + 1} di {total_pages})"
-    text = f"**{title}**" if products else f"{title}\n\n_Vuoto_"
-    await query.edit_message_text(text, reply_markup=markup, parse_mode='Markdown')
+    text = f"<b>{title}</b>" if products else f"{title}\n\n<i>Vuoto</i>"
+    await query.edit_message_text(text, reply_markup=markup, parse_mode='HTML')
 
 
 async def show_move_category_selection(query, context, prod_id):
     # MODIFICA: Chat ID
     owner_id = query.message.chat_id
-    categorie = database.get_categories(owner_id)
+    prod = database.get_product_by_id(owner_id, prod_id)
+    categorie = [cat for cat in database.get_categories(owner_id) if not prod or cat['id'] != prod['categoria_id']]
 
     if not categorie:
-        await query.answer("Crea prima delle categorie!", show_alert=True)
+        await query.answer("Non ci sono altre categorie: creane prima una.", show_alert=True)
         return
 
     buttons = []
@@ -315,8 +331,8 @@ async def show_move_category_selection(query, context, prod_id):
 
     markup = utils.create_smart_grid(buttons, back_button_data=f"mod_prod_{prod_id}")
 
-    await query.edit_message_text("📍 **Dove vuoi spostare questo prodotto?**", reply_markup=markup,
-                                  parse_mode='Markdown')
+    await query.edit_message_text("📍 <b>Dove vuoi spostare questo prodotto?</b>", reply_markup=markup,
+                                  parse_mode='HTML')
 
 
 def build_control_panel(prod):
@@ -325,26 +341,18 @@ def build_control_panel(prod):
     qty_str = f"{int(qty)}" if qty.is_integer() else f"{qty}"
     soglia_str = f"{int(soglia)}" if soglia.is_integer() else f"{soglia}"
 
-    cat_name = "⚠️ Nessuna"
+    cat_name = "⚠️ Senza Categoria"
     if prod['categoria_id']:
         cat_info = database.get_category_by_id(prod['owner_id'], prod['categoria_id'])
         if cat_info: cat_name = cat_info['nome']
 
-    # --- LOGICA STATI NEL PANNELLO ---
-    if qty < soglia:
-        status = "🔴 SCORTA BASSA"
-    elif qty == soglia:
-        status = "🟡 IN ESAURIMENTO"
-    else:
-        status = "🟢 OK"
-
     text = (
-        f"✏️ **Gestione: {escape_markdown(prod['nome'])}**\n"
-        f"📂 Categoria: {escape_markdown(cat_name)}\n"
+        f"✏️ <b>Gestione: {escape(prod['nome'])}</b>\n"
+        f"📂 Categoria: {escape(cat_name)}\n"
         f"----------------------------\n"
-        f"📦 Quantità: **{qty_str}**\n"
-        f"⚠️ Minimo: **{soglia_str}**\n"
-        f"Stato: {status}\n"
+        f"📦 Quantità: <b>{qty_str}</b>\n"
+        f"⚠️ Minimo: <b>{soglia_str}</b>\n"
+        f"Stato: {utils.product_state(prod)}\n"
     )
 
     keyboard = [
@@ -365,7 +373,7 @@ def build_control_panel(prod):
 async def show_control_panel(query, prod):
     text, markup = build_control_panel(prod)
     try:
-        await query.edit_message_text(text, reply_markup=markup, parse_mode='Markdown')
+        await query.edit_message_text(text, reply_markup=markup, parse_mode='HTML')
     except Exception:
         pass
 
@@ -378,8 +386,8 @@ async def save_typed_quantity(update: Update, context: ContextTypes.DEFAULT_TYPE
     except ValueError:
         keyboard = [[InlineKeyboardButton("🔙 Annulla", callback_data=f"mod_prod_{prod_id}")]]
         await update.message.reply_text(
-            f"⚠️ **Devi inserire un numero intero, da 0 a {constants.MAX_QUANTITY}!**\n(Es: 1, 5, 10)\n\nRiprova o annulla:",
-            reply_markup=InlineKeyboardMarkup(keyboard), parse_mode='Markdown')
+            f"⚠️ <b>Devi inserire un numero intero, da 0 a {constants.MAX_QUANTITY}!</b>\n(Es: 1, 5, 10)\n\nRiprova o annulla:",
+            reply_markup=InlineKeyboardMarkup(keyboard), parse_mode='HTML')
         return constants.INSERIMENTO_QUANTITA
 
     context.user_data['qty_save'](owner_id, prod_id, new_val)
@@ -389,7 +397,7 @@ async def save_typed_quantity(update: Update, context: ContextTypes.DEFAULT_TYPE
         return ConversationHandler.END
 
     text, markup = build_control_panel(prod)
-    await update.message.reply_text(text, reply_markup=markup, parse_mode='Markdown')
+    await update.message.reply_text(text, reply_markup=markup, parse_mode='HTML')
     return constants.MODIFICA_PRODOTTO
 
 
@@ -410,7 +418,7 @@ async def save_renamed_product(update: Update, context: ContextTypes.DEFAULT_TYP
         return ConversationHandler.END
 
     text, markup = build_control_panel(database.get_product_by_id(owner_id, prod_id))
-    await update.message.reply_text(text, reply_markup=markup, parse_mode='Markdown')
+    await update.message.reply_text(text, reply_markup=markup, parse_mode='HTML')
     return constants.MODIFICA_PRODOTTO
 
 
@@ -437,8 +445,8 @@ async def start_modify_flow(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     markup = utils.create_smart_grid(buttons, back_button_data='menu_prodotti')
 
-    await query.edit_message_text("✏️ **Scegli la categoria del prodotto:**", reply_markup=markup,
-                                  parse_mode='Markdown')
+    await query.edit_message_text("✏️ <b>Scegli la categoria del prodotto:</b>", reply_markup=markup,
+                                  parse_mode='HTML')
     return constants.MODIFICA_PRODOTTO
 
 
@@ -479,8 +487,8 @@ async def manage_product_selection(update: Update, context: ContextTypes.DEFAULT
             await query.answer()
             keyboard = [[InlineKeyboardButton("🔙 Annulla", callback_data=f"mod_prod_{prod['id']}")],
                         [InlineKeyboardButton("🗑️ Sì, elimina", callback_data=f"act_delok_{prod['id']}")]]
-            await query.edit_message_text(f"🗑️ **Eliminare {escape_markdown(prod['nome'])}?**",
-                                          reply_markup=InlineKeyboardMarkup(keyboard), parse_mode='Markdown')
+            await query.edit_message_text(f"🗑️ <b>Eliminare {escape(prod['nome'])}?</b>",
+                                          reply_markup=InlineKeyboardMarkup(keyboard), parse_mode='HTML')
             return constants.MODIFICA_PRODOTTO
 
         if action_type == "delok":
@@ -505,8 +513,8 @@ async def manage_product_selection(update: Update, context: ContextTypes.DEFAULT
             context.user_data['qty_save'] = save
             keyboard = [[InlineKeyboardButton("🔙 Annulla", callback_data=f"mod_prod_{prod['id']}")]]
             await query.edit_message_text(
-                f"🔢 **{title} di {escape_markdown(prod['nome'])}?**\n(Scrivi solo il numero)",
-                reply_markup=InlineKeyboardMarkup(keyboard), parse_mode='Markdown')
+                f"🔢 <b>{title} di {escape(prod['nome'])}?</b>\n(Scrivi solo il numero)",
+                reply_markup=InlineKeyboardMarkup(keyboard), parse_mode='HTML')
             return constants.INSERIMENTO_QUANTITA
 
         if action_type == "ren":
@@ -517,8 +525,8 @@ async def manage_product_selection(update: Update, context: ContextTypes.DEFAULT
             await query.answer()
             context.user_data['rename_prod_id'] = prod['id']
             keyboard = [[InlineKeyboardButton("🔙 Annulla", callback_data=f"mod_prod_{prod['id']}")]]
-            await query.edit_message_text(f"✏️ **Scrivi il nuovo nome di {escape_markdown(prod['nome'])}:**",
-                                          reply_markup=InlineKeyboardMarkup(keyboard), parse_mode='Markdown')
+            await query.edit_message_text(f"✏️ <b>Scrivi il nuovo nome di {escape(prod['nome'])}:</b>",
+                                          reply_markup=InlineKeyboardMarkup(keyboard), parse_mode='HTML')
             return constants.RINOMINA_PRODOTTO
 
         if action_type == "move" and parts[2] == "start":

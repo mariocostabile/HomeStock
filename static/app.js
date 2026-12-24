@@ -135,9 +135,9 @@ function row(icon, name, value, href, label = "") {
 }
 
 function status({ quantity, minimum }) {
-  if (quantity < minimum) return ["🔴", "da comprare"];
-  if (quantity === minimum) return ["🟡", "al minimo"];
-  return ["🟢", "ne hai abbastanza"];
+  if (quantity < minimum) return ["🔴", "Da comprare"];
+  if (quantity === minimum) return ["🟡", "Al minimo"];
+  return ["🟢", "Ne hai abbastanza"];
 }
 
 const productRow = product => row(status(product)[0], product.name, `${product.quantity} (Min: ${product.minimum})`,
@@ -193,7 +193,7 @@ function sendButtons(name) {
   const copy = async () => {
     try {
       await navigator.clipboard.writeText(text);
-      say("La lista è troppo lunga per aprirla da qui: l'ho copiata. Apri WhatsApp e incollala.");
+      say("Lista copiata: è troppo lunga per il link. Incollala tu su WhatsApp.");
     } catch {
       say("La lista è troppo lunga per WhatsApp. Usa Invia su Telegram.", true);
     }
@@ -205,7 +205,7 @@ function sendButtons(name) {
     button("📤 Invia su Telegram", async () => {
       if (await act("send", { list: name })) say("La lista arriva su Telegram tra qualche secondo.");
     }),
-    whatsapp ? chat : button("💬 Copia per WhatsApp", copy),
+    whatsapp ? chat : button("💬 Invia su WhatsApp", copy),
   ];
 }
 
@@ -271,7 +271,7 @@ function product(id, action) {
   }
   const category = find("categories", item.category);
   const [icon, label] = status(item);
-  return [item.name, back, el("p", {}, `${icon} ${label[0].toUpperCase()}${label.slice(1)}`, el("br"),
+  return [item.name, back, el("p", {}, `${icon} ${label}`, el("br"),
     el("span", { className: "soft" }, category ? "📂 " + category.name : "⚠️ Senza Categoria")),
     stepper(item, "quantity", "Quantità"), stepper(item, "minimum", "Minimo"),
     link("✏️ Rinomina", here + "/rename"),
@@ -314,8 +314,8 @@ function shopping() {
   const edge = state.products.filter(({ quantity, minimum }) => quantity === minimum);
   if (!low.length && !edge.length) return ["Lista della Spesa", "#/", el("p", {}, "🎉 Ottimo! Hai tutto quello che ti serve.")];
   return ["Lista della Spesa", "#/",
-    low.length ? [el("h2", {}, "🔥 Da comprare"), list(low.map(productRow))] : null,
-    edge.length ? [el("h2", {}, "⚠️ Opzionali (al minimo)"), list(edge.map(productRow))] : null,
+    low.length ? [el("h2", {}, "🔴 Da comprare"), list(low.map(productRow))] : null,
+    edge.length ? [el("h2", {}, "🟡 Al minimo"), list(edge.map(productRow))] : null,
     sendButtons("shopping")];
 }
 
@@ -323,7 +323,7 @@ let searched = "";
 
 function inventory() {
   origin = location.hash;
-  if (!state.products.length) return ["Inventario Completo", "#/", el("p", {}, "📦 Nessun prodotto. Inizia ad aggiungere qualcosa!")];
+  if (!state.products.length) return ["Inventario Completo", "#/", el("p", {}, "📦 Nessun prodotto trovato. Inizia ad aggiungere qualcosa!")];
   const results = el("div");
   const fill = () => {
     const matches = ({ name }) => name.toLowerCase().includes(searched.trim().toLowerCase());

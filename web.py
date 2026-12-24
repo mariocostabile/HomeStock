@@ -154,7 +154,7 @@ def inventory(user_id):
 
 
 def clean_name(text):
-    name = " ".join(text.split())
+    name = database.clean_name(text)
     if not name or any(unicodedata.category(c) == "Cc" for c in name):
         raise database.Refused("Scrivi un nome.")
     if len(name) > constants.MAX_NAME_LENGTH:
@@ -184,7 +184,6 @@ def add_category(user_id, name):
 
 
 def rename_category(user_id, category, name):
-    found(database.get_category_by_id(user_id, row_id(category)), "Categoria non trovata.")
     found(database.update_category_name(user_id, row_id(category), clean_name(name)),
           "Esiste già una categoria con questo nome.")
 
