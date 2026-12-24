@@ -126,6 +126,10 @@ if __name__ == '__main__':
                                      pattern='^(mod_cat_|mod_prod_|act_|back_to_prod_list)'),
                 CallbackQueryHandler(products.start_modify_flow, pattern='^mod_start$'),
                 CallbackQueryHandler(products.menu_prodotti, pattern='^menu_prodotti$')
+            ],
+            constants.INSERIMENTO_QUANTITA: [
+                MessageHandler(filters.TEXT & ~filters.COMMAND, products.save_typed_quantity),
+                CallbackQueryHandler(products.manage_product_selection, pattern='^mod_prod_')
             ]
         },
         fallbacks=[*menu_handlers, CallbackQueryHandler(common.cancel, pattern='^cancel_flow$')],
