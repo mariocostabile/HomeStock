@@ -383,8 +383,8 @@ function menu() {
     return el("a", { href, className: "tile" }, mark, text);
   };
   return ["HomeStock", "", state.groups.length ? inventoryChoice() : null, el("nav", { className: "tiles" },
-    tile("🛒", "Gestisci Prodotti", "#/products"), tile("📂", "Gestisci Categorie", "#/categories"),
-    tile("🚨", "Lista della Spesa", "#/shopping"), tile("📋", "Inventario Completo", "#/inventory")),
+    tile("🛒", "Prodotti", "#/products"), tile("📂", "Categorie", "#/categories"),
+    tile("🚨", "Lista Spesa", "#/shopping"), tile("📋", "Inventario", "#/inventory")),
     el("p", { className: "soft" }, state.group === null ? "Il tuo inventario personale. ID " + state.id
       : "Inventario del gruppo: lo vedono e lo modificano tutti i membri."),
     installer ? button("📲 Installa HomeStock", async () => {

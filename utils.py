@@ -65,12 +65,12 @@ def create_arrows(prefix, page, total):
 
 
 def get_main_menu_keyboard():
-    # Definiamo i bottoni del menu principale
+    # Nomi corti: nei gruppi Telegram taglia quelli lunghi. Gli stessi del menu in static/app.js
     buttons = [
-        InlineKeyboardButton("🛒 Gestisci Prodotti", callback_data='menu_prodotti'),
-        InlineKeyboardButton("📂 Gestisci Categorie", callback_data='menu_categorie'),
-        InlineKeyboardButton("🚨 Lista della Spesa", callback_data='show_shopping_list'),
-        InlineKeyboardButton("📋 Inventario Completo", callback_data='show_full_inventory')
+        InlineKeyboardButton("🛒 Prodotti", callback_data='menu_prodotti'),
+        InlineKeyboardButton("📂 Categorie", callback_data='menu_categorie'),
+        InlineKeyboardButton("🚨 Lista Spesa", callback_data='show_shopping_list'),
+        InlineKeyboardButton("📋 Inventario", callback_data='show_full_inventory')
     ]
     # Smart grid automatica
     return create_smart_grid(buttons)

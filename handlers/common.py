@@ -1,4 +1,7 @@
+from html import escape
+
 from telegram import Chat, InlineKeyboardButton, InlineKeyboardMarkup, Update
+from telegram.constants import ParseMode
 from telegram.ext import ContextTypes, ConversationHandler
 import accounts
 import database
@@ -37,13 +40,18 @@ Chi gestisce il bot non guarda gli inventari. Tecnicamente potrebbe accedervi, s
 
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    user = update.effective_user
-    text = f"Ciao {user.first_name}! 👋\nBenvenuto su HomeStock.\nCosa vuoi fare?"
+    chat = update.effective_chat
+    if chat.type == Chat.PRIVATE:
+        text = f"Ciao {escape(update.effective_user.first_name)}! 👋\nBenvenuto su HomeStock.\nCosa vuoi fare?"
+    else:
+        text = (f"👥 Inventario di <b>{escape(chat.title)}</b>\nLo vedono e lo modificano tutti i membri.\n"
+                "Cosa vuoi fare?")
 
     if update.callback_query:
-        await update.callback_query.edit_message_text(text, reply_markup=utils.get_main_menu_keyboard())
+        await update.callback_query.edit_message_text(text, parse_mode=ParseMode.HTML,
+                                                      reply_markup=utils.get_main_menu_keyboard())
     else:
-        await update.message.reply_text(text, reply_markup=utils.get_main_menu_keyboard())
+        await update.message.reply_text(text, parse_mode=ParseMode.HTML, reply_markup=utils.get_main_menu_keyboard())
     return ConversationHandler.END
 
 
