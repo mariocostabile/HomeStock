@@ -1,3 +1,5 @@
+import math
+
 from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup
 from telegram.ext import ContextTypes, ConversationHandler
 from telegram.helpers import escape_markdown
@@ -24,6 +26,15 @@ async def menu_prodotti(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 # --- VISUALIZZAZIONE ---
 
+async def show_page(query, text, prefix, buttons):
+    """Mostra la pagina indicata nel bottone: 'prefix' è la prima, 'prefix_1' la seconda e così via"""
+    pages = utils.split_pages(text)
+    page = min(int(query.data.removeprefix(prefix).strip("_") or 0), len(pages) - 1)
+    markup = utils.create_smart_grid(buttons, back_button_data='main_menu',
+                                     arrows=utils.create_arrows(prefix, page, len(pages)))
+    await query.edit_message_text(pages[page], reply_markup=markup, parse_mode='Markdown')
+
+
 async def show_full_inventory(update: Update, context: ContextTypes.DEFAULT_TYPE):
     query = update.callback_query
     await query.answer()
@@ -36,9 +47,7 @@ async def show_full_inventory(update: Update, context: ContextTypes.DEFAULT_TYPE
     message_text = utils.format_inventory_message(products, title="📋 **Situazione Dispensa**", shopping_list_mode=False)
 
     buttons = [InlineKeyboardButton("📤 Invia in Chat", callback_data='print_full_inventory')]
-    markup = utils.create_smart_grid(buttons, back_button_data='main_menu')
-
-    await query.edit_message_text(message_text, reply_markup=markup, parse_mode='Markdown')
+    await show_page(query, message_text, 'show_full_inventory', buttons)
     return ConversationHandler.END
 
 
@@ -59,9 +68,7 @@ async def show_shopping_list(update: Update, context: ContextTypes.DEFAULT_TYPE)
         message_text = utils.format_inventory_message(products, title="🚨 **Prodotti in Esaurimento**", shopping_list_mode=True)
         buttons = [InlineKeyboardButton("📤 Invia in Chat", callback_data='print_shopping_list')]
 
-    markup = utils.create_smart_grid(buttons, back_button_data='main_menu')
-
-    await query.edit_message_text(message_text, reply_markup=markup, parse_mode='Markdown')
+    await show_page(query, message_text, 'show_shopping_list', buttons)
     return ConversationHandler.END
 
 
@@ -81,7 +88,8 @@ async def print_shopping_list_text(update: Update, context: ContextTypes.DEFAULT
     message_text = utils.format_inventory_message(products, title="🛒 **LISTA DELLA SPESA**", shopping_list_mode=True)
 
     await query.message.delete()
-    await context.bot.send_message(chat_id=chat_id, text=message_text, parse_mode='Markdown')
+    for page in utils.split_pages(message_text):
+        await context.bot.send_message(chat_id=chat_id, text=page, parse_mode='Markdown')
 
     menu_text = f"Eccoci tornati al menu principale."
     menu_markup = utils.get_main_menu_keyboard()
@@ -99,7 +107,8 @@ async def print_full_inventory_text(update: Update, context: ContextTypes.DEFAUL
     message_text = utils.format_inventory_message(products, title="📦 **INVENTARIO TOTALE**")
 
     await query.message.delete()
-    await context.bot.send_message(chat_id=chat_id, text=message_text, parse_mode='Markdown')
+    for page in utils.split_pages(message_text):
+        await context.bot.send_message(chat_id=chat_id, text=page, parse_mode='Markdown')
 
     menu_text = f"Eccoci tornati al menu principale."
     menu_markup = utils.get_main_menu_keyboard()
@@ -259,13 +268,20 @@ async def list_products_for_category(query, context, cat_id):
         products = database.get_products_by_category(owner_id, cat_id)
         title = "📦 Scegli il prodotto:"
 
+    # La pagina resta in memoria, per tornarci dopo aver aperto un prodotto
+    per_page = constants.PRODUCTS_PER_PAGE
+    total_pages = max(1, math.ceil(len(products) / per_page))
+    page = min(context.user_data.get('current_mod_page', 0), total_pages - 1)
+
     buttons = []
-    if products:
-        for p in products:
-            buttons.append(InlineKeyboardButton(f"{p['nome']}", callback_data=f"mod_prod_{p['id']}"))
+    for p in products[page * per_page:(page + 1) * per_page]:
+        buttons.append(InlineKeyboardButton(f"{p['nome']}", callback_data=f"mod_prod_{p['id']}"))
 
-    markup = utils.create_smart_grid(buttons, back_button_data='mod_start')
+    markup = utils.create_smart_grid(buttons, back_button_data='mod_start',
+                                     arrows=utils.create_arrows(f"mod_cat_{cat_id}", page, total_pages))
 
+    if total_pages > 1:
+        title += f" (pagina {page + 1} di {total_pages})"
     text = f"**{title}**" if products else f"{title}\n\n_Vuoto_"
     await query.edit_message_text(text, reply_markup=markup, parse_mode='Markdown')
 
@@ -395,8 +411,9 @@ async def manage_product_selection(update: Update, context: ContextTypes.DEFAULT
     owner_id = update.effective_chat.id
 
     if data.startswith("mod_cat_"):
-        cat_id = data.split("_")[2]
+        cat_id, *page = data.split("_")[2:]
         context.user_data['current_mod_cat_id'] = cat_id
+        context.user_data['current_mod_page'] = int(page[0]) if page else 0
         await list_products_for_category(query, context, cat_id)
         return constants.MODIFICA_PRODOTTO
 
@@ -464,6 +481,7 @@ async def manage_product_selection(update: Update, context: ContextTypes.DEFAULT
             await query.answer("✅ Prodotto spostato!")
             prod = database.get_product_by_id(owner_id, prod_id)
             context.user_data['current_mod_cat_id'] = new_cat_id
+            context.user_data['current_mod_page'] = 0
             await show_control_panel(query, prod)
             return constants.MODIFICA_PRODOTTO
 

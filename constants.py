@@ -10,3 +10,7 @@ SCELTA_CATEGORIA_PRODOTTO, NOME_PRODOTTO, QUANTITA_PRODOTTO, SOGLIA_PRODOTTO, FI
 MAX_NAME_LENGTH = 50
 MAX_CATEGORIES = 50  # per chat: Telegram accetta al massimo 100 bottoni per schermata
 MAX_PRODUCTS = 500  # per chat
+
+# --- PAGINE ---
+PAGE_LENGTH = 3800  # Telegram accetta 4096 caratteri per messaggio: il resto è per titolo e intestazione
+PRODUCTS_PER_PAGE = 40

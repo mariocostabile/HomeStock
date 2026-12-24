@@ -436,6 +436,74 @@ class BotTest(unittest.IsolatedAsyncioTestCase):
             await self.write(text)
         self.assertEqual(database.get_product_by_id(1, 2)["nome"], longest)
 
+    # Elenchi a pagine
+
+    def fill(self, count, quantity=1):
+        """Aggiunge prodotti con nomi lunghi alla categoria 1"""
+        conn = database.get_connection()
+        conn.executemany("INSERT INTO prodotti (owner_id, categoria_id, nome, quantita, soglia_minima) "
+                         "VALUES (1, 1, ?, ?, 1)", [(f"Prodotto {i:03} {'x' * 37}", quantity) for i in range(count)])
+        conn.commit()
+        conn.close()
+
+    async def test_short_lists_have_no_arrows(self):
+        await self.tap("show_full_inventory")
+        self.assertNotIn("pagina", self.shown())
+        self.assertEqual(self.buttons(), ["print_full_inventory", "main_menu"])
+        await self.tap("mod_start")
+        await self.tap("mod_cat_1")
+        self.assertEqual(self.buttons(), ["mod_prod_1", "mod_start"])
+
+    async def test_long_lists_are_split_into_pages(self):
+        self.fill(constants.MAX_PRODUCTS - 1)
+        for view in ("show_full_inventory", "show_shopping_list"):
+            with self.subTest(view=view):
+                pages, button = [], view
+                while button:
+                    await self.tap(button)
+                    self.assertLessEqual(len(self.shown().encode("utf-16-le")) // 2, 4096)
+                    pages.append(self.shown())
+                    button = next((b for b in self.buttons() if b == f"{view}_{len(pages)}"), None)
+                self.assertGreater(len(pages), 1)
+                self.assertIn(f"pagina 2 di {len(pages)}", pages[1])
+                self.assertIn("(continua)", pages[1])
+                self.assertEqual("".join(pages).count("Prodotto "), constants.MAX_PRODUCTS - 1)
+                self.assertIn(f"{view}_{len(pages) - 2}", self.buttons())
+
+                # Una pagina che non esiste più mostra l'ultima
+                await self.tap(f"{view}_99")
+                self.assertEqual(self.shown(), pages[-1])
+
+        for button in ("print_full_inventory", "print_shopping_list"):
+            with self.subTest(button=button):
+                await self.tap(button)
+                sent = [p["text"] for name, p in FakeTelegram.calls if name == "sendMessage"]
+                self.assertEqual("".join(sent).count("Prodotto "), constants.MAX_PRODUCTS - 1)
+                self.assertLessEqual(max(map(len, sent)), 4096)
+
+    async def test_product_buttons_are_split_into_pages(self):
+        self.fill(constants.MAX_PRODUCTS - 1)
+        await self.tap("mod_start")
+        found, page = [], 0
+        while True:
+            await self.tap(f"mod_cat_1_{page}" if page else "mod_cat_1")
+            self.assertLessEqual(len(self.buttons()), 100)
+            found += [b for b in self.buttons() if b.startswith("mod_prod_")]
+            if f"mod_cat_1_{page + 1}" not in self.buttons():
+                break
+            page += 1
+        self.assertEqual(len(set(found)), constants.MAX_PRODUCTS)
+        self.assertEqual(len(found), constants.MAX_PRODUCTS)
+
+        # Dopo aver aperto o eliminato un prodotto si torna alla stessa pagina
+        await self.tap("mod_cat_1_2")
+        third_page = self.buttons()
+        await self.tap(third_page[0])
+        await self.tap("back_to_prod_list")
+        self.assertEqual(self.buttons(), third_page)
+        await self.tap(third_page[0].replace("mod_prod_", "act_delok_"))
+        self.assertEqual(self.buttons()[0], third_page[1])
+
 
 if __name__ == "__main__":
     unittest.main()

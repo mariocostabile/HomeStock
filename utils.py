@@ -8,13 +8,13 @@ import constants
 
 # --- KEYBOARD GENERATORS ---
 
-def create_smart_grid(buttons, back_button_data=None, cols=None):
+def create_smart_grid(buttons, back_button_data=None, cols=None, arrows=None):
     """
     Prende una lista piatta di bottoni.
     - Se cols=1: Forza 1 colonna (Bottoni Larghi).
     - Se cols=2: Forza 2 colonne (Griglia).
     - Se cols=None (Auto): Se bottoni >= 2 fa 2 colonne, altrimenti 1.
-    Il tasto indietro viene messo sempre in fondo su una riga a parte.
+    Le frecce delle pagine (arrows) e il tasto indietro vanno sempre in fondo, su righe a parte.
     """
     keyboard = []
 
@@ -40,11 +40,24 @@ def create_smart_grid(buttons, back_button_data=None, cols=None):
         for btn in buttons:
             keyboard.append([btn])
 
+    if arrows:
+        keyboard.append(arrows)
+
     # Aggiungi tasto indietro se richiesto
     if back_button_data:
         keyboard.append([InlineKeyboardButton("🔙 Indietro", callback_data=back_button_data)])
 
     return InlineKeyboardMarkup(keyboard)
+
+
+def create_arrows(prefix, page, total):
+    """Frecce per cambiare pagina, con callback_data 'prefix_numero'. Lista vuota se la pagina è unica."""
+    arrows = []
+    if page > 0:
+        arrows.append(InlineKeyboardButton("◀", callback_data=f"{prefix}_{page - 1}"))
+    if page < total - 1:
+        arrows.append(InlineKeyboardButton("▶", callback_data=f"{prefix}_{page + 1}"))
+    return arrows
 
 
 def get_main_menu_keyboard():
@@ -79,6 +92,26 @@ async def reject_long_name(message, back_button_data):
 
 
 # --- FORMATTING ---
+
+def split_pages(text):
+    """Divide un elenco in pagine che Telegram accetta. Ogni pagina ripete il titolo e l'intestazione interrotta."""
+    title, *lines = text.split("\n")
+    pages, page, size, heading = [], [], 0, None
+    for i, line in enumerate(lines):
+        after_blank = i > 0 and lines[i - 1] == ""
+        if page and size + len(line) + 1 > constants.PAGE_LENGTH:
+            pages.append(page)
+            page = [""] if not line or after_blank else ["", f"{heading} (continua)"]
+            size = 0
+        if after_blank:
+            heading = line
+        page.append(line)
+        size += len(line) + 1
+    pages.append(page)
+
+    return ["\n".join([title if len(pages) == 1 else f"{title} (pagina {n} di {len(pages)})", *page])
+            for n, page in enumerate(pages, 1)]
+
 
 def format_inventory_message(products, title="📋 Elenco Prodotti", shopping_list_mode=False):
     """

@@ -65,8 +65,8 @@ if __name__ == '__main__':
         CallbackQueryHandler(common.start, pattern='^main_menu$'),
         CallbackQueryHandler(categories.menu_categorie, pattern='^menu_categorie$'),
         CallbackQueryHandler(products.menu_prodotti, pattern='^menu_prodotti$'),
-        CallbackQueryHandler(products.show_full_inventory, pattern='^show_full_inventory$'),
-        CallbackQueryHandler(products.show_shopping_list, pattern='^show_shopping_list$')
+        CallbackQueryHandler(products.show_full_inventory, pattern=r'^show_full_inventory(_\d+)?$'),
+        CallbackQueryHandler(products.show_shopping_list, pattern=r'^show_shopping_list(_\d+)?$')
     ]
 
     # --- CONVERSATION UNICA ---
