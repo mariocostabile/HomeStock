@@ -5,3 +5,8 @@ label { display: block; margin: 1rem 0; }
 input, button { box-sizing: border-box; width: 100%; min-height: 2.75rem; padding: .5rem .75rem; font: inherit; }
 button { cursor: pointer; }
 #message { font-weight: bold; }
+#rules { list-style: none; padding: 0; }
+#rules li::before { content: "○ "; }
+#rules .ok { color: #15803d; }
+#rules .ok::before { content: "✓ "; }
+@media (prefers-color-scheme: dark) { #rules .ok { color: #4ade80; } }

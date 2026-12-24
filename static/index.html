@@ -31,10 +31,17 @@
         <input name="password" type="password" autocomplete="new-password" minlength="12" maxlength="200"
                aria-describedby="rules" required>
       </label>
-      <p id="rules">Almeno 12 caratteri, con una maiuscola, una minuscola, un numero e un segno.</p>
       <label>Ripeti la password
         <input name="repeat" type="password" autocomplete="new-password" required>
       </label>
+      <ul id="rules">
+        <li data-rule="length">Almeno 12 caratteri</li>
+        <li data-rule="upper">Una maiuscola</li>
+        <li data-rule="lower">Una minuscola</li>
+        <li data-rule="digit">Un numero</li>
+        <li data-rule="sign">Un segno, come ! ? - _</li>
+        <li data-rule="same">Le due password sono uguali</li>
+      </ul>
       <button>Salva ed entra</button>
     </form>
 

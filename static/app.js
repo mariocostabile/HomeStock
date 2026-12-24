@@ -40,6 +40,23 @@ function onSubmit(form, send) {
   });
 }
 
+// Solo un aiuto mentre si scrive: decide il server, in accounts.password_problem
+const rules = {
+  length: password => [...password].length >= 12,
+  upper: password => /\p{Lu}/u.test(password),
+  lower: password => /\p{Ll}/u.test(password),
+  digit: password => /\p{Nd}/u.test(password),
+  sign: password => /[^\p{L}\p{N}]/u.test(password),
+  same: (password, repeat) => password !== "" && password === repeat,
+};
+
+$("choose").addEventListener("input", () => {
+  const { password, repeat } = $("choose").elements;
+  for (const item of $("rules").children) {
+    item.classList.toggle("ok", rules[item.dataset.rule](password.value, repeat.value));
+  }
+});
+
 // Il link del bot è .../#ID.segreto: ciò che segue # non arriva al server, e qui sparisce dalla cronologia
 const [id, token] = location.hash.slice(1).split(".");
 history.replaceState(null, "", location.pathname);
