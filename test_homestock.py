@@ -906,6 +906,17 @@ class BotTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(user_id, "1")
         self.assertEqual(accounts.set_password(token, "una password lunga"), 1)
 
+    async def test_webapp_opens_the_page_of_who_has_a_password(self):
+        accounts.set_password(accounts.create_link(1), "una password lunga")
+        await self.write("/webapp")
+        self.assertIn("Il tuo ID: 1\n", self.shown())
+        markup = next(p["reply_markup"] for _, p in FakeTelegram.calls if "reply_markup" in p)
+        markup = json.loads(markup) if isinstance(markup, str) else markup
+        (enter,), (change,) = markup["inline_keyboard"]
+        self.assertEqual(enter["url"], "https://bots.example.ts.net/homestock/")
+        self.assertIn("Cambia password", change["text"])
+        self.assertEqual(accounts.set_password(change["url"].split(".")[-1], "un'altra password"), 1)
+
     GROUP = Chat(-100, "supergroup", title="Coinquilini")
 
     async def open_group(self):

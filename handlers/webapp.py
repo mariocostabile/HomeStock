@@ -33,11 +33,18 @@ async def webapp(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     user_id = update.effective_user.id
     link = f"{config.WEB_URL}#{user_id}.{accounts.create_link(user_id)}"
+    if accounts.has_account(user_id):
+        buttons = [[InlineKeyboardButton("🌐 Apri HomeStock", url=config.WEB_URL)],
+                   [InlineKeyboardButton("🔑 Cambia password", url=link)]]
+        expiry = "Il bottone per cambiare password vale"
+    else:
+        buttons = [[InlineKeyboardButton("🔑 Scegli la password", url=link)]]
+        expiry = "Il bottone vale"
     await message.reply_text(
         f"🌐 HomeStock sul web\n\nIl tuo ID: {user_id}\nUsalo per entrare, insieme alla password.\n\n"
-        "Il bottone vale 10 minuti e una volta sola. Non inoltrare questo messaggio.\n\n"
+        f"{expiry} 10 minuti e una volta sola. Non inoltrare questo messaggio.\n\n"
         "Per l'inventario di un gruppo scrivi /webapp nel gruppo.",
-        reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🔑 Scegli la password", url=link)]]))
+        reply_markup=InlineKeyboardMarkup(buttons))
 
 
 # --- GRUPPI ---
