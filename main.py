@@ -141,15 +141,18 @@ if __name__ == '__main__':
     app.add_handler(conv)
     app.add_handlers(menu_handlers)
 
+    app.add_handler(CommandHandler("help", common.help_command))
+
     # Prints
     app.add_handler(CallbackQueryHandler(products.print_shopping_list_text, pattern='^print_shopping_list$'))
     app.add_handler(CallbackQueryHandler(products.print_full_inventory_text, pattern='^print_full_inventory$'))
 
-    # Sempre per ultimo: risponde ai bottoni che nessun altro ha gestito
+    # Sempre per ultimi: rispondono a ciò che nessun altro ha gestito. Il testo solo in privato: nei gruppi si chiacchiera
     app.add_handler(CallbackQueryHandler(common.expired_button))
+    app.add_handler(MessageHandler(filters.TEXT & filters.ChatType.PRIVATE & filters.UpdateType.MESSAGE,
+                                   common.unexpected_text))
 
     print("🚀 HomeStock è in esecuzione...")
-    print("Premi Ctrl+C per fermare lo script start.sh")
 
     # 3. AVVIO CON GESTIONE CRASH
     # Il try/except cattura gli errori in fase di avvio iniziale.

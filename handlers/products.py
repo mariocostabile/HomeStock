@@ -116,7 +116,9 @@ async def step_1_ask_category(update: Update, context: ContextTypes.DEFAULT_TYPE
     categorie = database.get_categories(owner_id)
 
     if not categorie:
-        await query.edit_message_text("⚠️ Non hai categorie!", reply_markup=utils.get_main_menu_keyboard())
+        buttons = [InlineKeyboardButton("➕ Nuova Categoria", callback_data='add_cat')]
+        await query.edit_message_text('Per iniziare crea una categoria, ad esempio "Frigo" o "Bagno".',
+                                      reply_markup=utils.create_smart_grid(buttons, back_button_data='main_menu'))
         return ConversationHandler.END
 
     buttons = []

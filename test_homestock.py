@@ -163,7 +163,7 @@ class BotTest(unittest.IsolatedAsyncioTestCase):
                         await self.tap(data)
                     await self.write("/start")
                     await self.write("testo qualsiasi")
-                    self.assertEqual(FakeTelegram.calls, [])
+                    self.assertIn("Scrivi /start", self.shown())
                     await self.tap(button)
                     self.assertIn("editMessageText", [name for name, _ in FakeTelegram.calls])
                     await self.write("/cancel")
@@ -355,6 +355,35 @@ class BotTest(unittest.IsolatedAsyncioTestCase):
         await self.tap("act_delok_2", luca, group)
         self.assertEqual(database.get_products(-100), [])
         self.assertEqual(len(database.get_products(1)), 1)
+
+    # Primo utilizzo
+
+    async def test_first_product_leads_to_the_first_category(self):
+        new = {"user": User(5, "Nuovo", False), "chat": Chat(5, "private")}
+        await self.write("/start", **new)
+        await self.tap("add_prod_start", **new)
+        self.assertIn("crea una categoria", self.shown())
+        self.assertEqual(self.buttons(), ["add_cat", "main_menu"])
+        await self.tap("add_cat", **new)
+        await self.write("Frigo", **new)
+        self.assertEqual(len(database.get_categories(5)), 1)
+
+    async def test_help_keeps_the_open_operation(self):
+        await self.tap("add_cat")
+        await self.write("/help")
+        self.assertIn("Come funziona", self.shown())
+        await self.write("Bagno")
+        self.assertEqual(len(database.get_categories(1)), 2)
+
+    async def test_unexpected_text_is_answered_only_in_private(self):
+        for text in ("ciao", "/sconosciuto"):
+            with self.subTest(text=text):
+                await self.write(text)
+                self.assertIn("Scrivi /start", self.shown())
+                await self.write(text, chat=Chat(-100, "supergroup"))
+                self.assertEqual(FakeTelegram.calls, [])
+        await self.write("/help", chat=Chat(-100, "supergroup"))
+        self.assertIn("Come funziona", self.shown())
 
 
 if __name__ == "__main__":
