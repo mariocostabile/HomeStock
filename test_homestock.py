@@ -81,16 +81,16 @@ class BotTest(unittest.IsolatedAsyncioTestCase):
         FakeTelegram.calls.clear()
         await self.app.process_update(update)
 
-    async def tap(self, data):
-        message = Message(1, datetime.datetime.now(), CHAT, from_user=USER, text="x")
-        query = CallbackQuery("1", USER, "1", data=data, message=message)
+    async def tap(self, data, user=USER, chat=CHAT):
+        message = Message(1, datetime.datetime.now(), chat, from_user=user, text="x")
+        query = CallbackQuery("1", user, "1", data=data, message=message)
         query.set_bot(self.app.bot)
         message.set_bot(self.app.bot)
         await self.send(Update(1, callback_query=query))
 
-    async def write(self, text):
+    async def write(self, text, user=USER, chat=CHAT):
         entities = [MessageEntity("bot_command", 0, len(text))] if text.startswith("/") else []
-        message = Message(1, datetime.datetime.now(), CHAT, from_user=USER, text=text, entities=entities)
+        message = Message(1, datetime.datetime.now(), chat, from_user=user, text=text, entities=entities)
         message.set_bot(self.app.bot)
         await self.send(Update(1, message=message))
 
@@ -143,7 +143,7 @@ class BotTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.shown().count(escaped), 2)
         await self.tap("show_shopping_list")
         self.assertIn(escaped, self.shown())
-        database.update_product_quantity(2, 1)
+        database.update_product_quantity(1, 2, 1)
         await self.tap("show_shopping_list")
         self.assertIn(escaped, self.shown())
         await self.tap("mod_start")
@@ -187,7 +187,7 @@ class BotTest(unittest.IsolatedAsyncioTestCase):
     async def test_expired_button_answers(self):
         await self.tap("act_stock_plus_1")
         self.assertIn("/start", self.shown())
-        self.assertEqual(database.get_product_by_id(1)["quantita"], 2)
+        self.assertEqual(database.get_product_by_id(1, 1)["quantita"], 2)
 
     # 3. Numeri
 
@@ -206,7 +206,7 @@ class BotTest(unittest.IsolatedAsyncioTestCase):
         await self.write("1,5")
         await self.write("-1")
         await self.write("0,5")
-        product = database.get_product_by_id(2)
+        product = database.get_product_by_id(1, 2)
         self.assertEqual((product["quantita"], product["soglia_minima"]), (1.5, 0.5))
 
     # 4. Conferma prima di eliminare
@@ -216,16 +216,16 @@ class BotTest(unittest.IsolatedAsyncioTestCase):
         await self.tap("mod_prod_1")
         await self.tap("act_del_1")
         self.assertIn("Latte", self.shown())
-        self.assertIsNotNone(database.get_product_by_id(1))
+        self.assertIsNotNone(database.get_product_by_id(1, 1))
         cancel, confirm = self.buttons()
 
         await self.tap(cancel)
         self.assertIn("Gestione: Latte", self.shown())
-        self.assertIsNotNone(database.get_product_by_id(1))
+        self.assertIsNotNone(database.get_product_by_id(1, 1))
 
         await self.tap("act_del_1")
         await self.tap(confirm)
-        self.assertIsNone(database.get_product_by_id(1))
+        self.assertIsNone(database.get_product_by_id(1, 1))
 
     async def test_delete_category_needs_confirmation(self):
         await self.tap("edit_cat_list")
@@ -233,17 +233,17 @@ class BotTest(unittest.IsolatedAsyncioTestCase):
         await self.tap("act_cat_delete")
         self.assertIn("Cucina", self.shown())
         self.assertIn("Senza Categoria", self.shown())
-        self.assertIsNotNone(database.get_category_by_id(1))
+        self.assertIsNotNone(database.get_category_by_id(1, 1))
         cancel, confirm = self.buttons()
 
         await self.tap(cancel)
         self.assertIn("Modifica: Cucina", self.shown())
-        self.assertIsNotNone(database.get_category_by_id(1))
+        self.assertIsNotNone(database.get_category_by_id(1, 1))
 
         await self.tap("act_cat_delete")
         await self.tap(confirm)
-        self.assertIsNone(database.get_category_by_id(1))
-        self.assertIsNone(database.get_product_by_id(1)["categoria_id"])
+        self.assertIsNone(database.get_category_by_id(1, 1))
+        self.assertIsNone(database.get_product_by_id(1, 1)["categoria_id"])
 
     # Quantità scritta da tastiera
 
@@ -255,13 +255,13 @@ class BotTest(unittest.IsolatedAsyncioTestCase):
         self.assertIn("Latte", self.shown())
         await self.write("-4")
         self.assertIn("da 0 in su", self.shown())
-        self.assertEqual(database.get_product_by_id(1)["quantita"], 2)
+        self.assertEqual(database.get_product_by_id(1, 1)["quantita"], 2)
         await self.write("12,5")
         self.assertIn("Quantità: **12.5**", self.shown())
-        self.assertEqual(database.get_product_by_id(1)["quantita"], 12.5)
+        self.assertEqual(database.get_product_by_id(1, 1)["quantita"], 12.5)
 
         await self.tap("act_stock_plus_1")
-        self.assertEqual(database.get_product_by_id(1)["quantita"], 13.5)
+        self.assertEqual(database.get_product_by_id(1, 1)["quantita"], 13.5)
 
     async def test_cancel_typed_quantity(self):
         await self.tap("mod_start")
@@ -271,15 +271,88 @@ class BotTest(unittest.IsolatedAsyncioTestCase):
         await self.tap("mod_prod_1")
         self.assertIn("Gestione: Latte", self.shown())
         await self.write("9")
-        self.assertEqual(database.get_product_by_id(1)["quantita"], 2)
+        self.assertEqual(database.get_product_by_id(1, 1)["quantita"], 2)
 
     async def test_typed_quantity_for_a_deleted_product(self):
         await self.tap("mod_start")
         await self.tap("mod_prod_1")
         await self.tap("act_qty_1")
-        database.delete_product(1)
+        database.delete_product(1, 1)
         await self.write("9")
         self.assertIn("non trovato", self.shown())
+
+    # Ogni chat vede e modifica solo il proprio inventario
+
+    async def test_another_chat_cannot_reach_products_or_categories(self):
+        intruder = {"user": User(2, "Altro", False), "chat": Chat(2, "private")}
+        database.add_category(2, "Bagno")
+        database.add_product(2, 2, "Sapone", 1, 1)
+        before = [tuple(row) for row in database.get_products(1) + database.get_categories(1)]
+
+        for data in ("mod_prod_1", "act_stock_plus_1", "act_stock_minus_1", "act_thr_plus_1", "act_qty_1",
+                     "act_del_1", "act_delok_1", "act_move_do_1_2", "mod_cat_1"):
+            with self.subTest(data=data):
+                await self.tap("mod_start", **intruder)
+                await self.tap(data, **intruder)
+                self.assertTrue(FakeTelegram.calls)
+                self.assertNotIn("Latte", self.shown() + str(FakeTelegram.calls))
+        for data in ("sel_edit_cat_1", "act_cat_delok_1"):
+            with self.subTest(data=data):
+                await self.tap("edit_cat_list", **intruder)
+                await self.tap("sel_edit_cat_2", **intruder)
+                if data.startswith("sel_"):
+                    await self.tap("edit_cat_list", **intruder)
+                await self.tap(data, **intruder)
+                self.assertNotIn("Cucina", self.shown() + str(FakeTelegram.calls))
+
+        # Né può mettere i propri prodotti nella categoria di un altro
+        await self.tap("mod_start", **intruder)
+        await self.tap("act_move_do_2_1", **intruder)
+        self.assertEqual(database.get_product_by_id(2, 2)["categoria_id"], 2)
+        await self.tap("add_prod_start", **intruder)
+        await self.tap("sel_cat_1", **intruder)
+        for text in ("Intruso", "1", "1"):
+            await self.write(text, **intruder)
+        self.assertIn("Categoria non trovata", self.shown())
+
+        self.assertEqual([tuple(row) for row in database.get_products(1) + database.get_categories(1)], before)
+
+    def test_database_checks_the_owner(self):
+        self.assertIsNone(database.get_product_by_id(2, 1))
+        self.assertIsNone(database.get_category_by_id(2, 1))
+        self.assertEqual(database.get_products_by_category(2, 1), [])
+        self.assertEqual(database.count_products_in_category(2, 1), 0)
+        database.update_product_quantity(2, 1, 99)
+        database.update_product_threshold(2, 1, 99)
+        database.update_category_name(2, 1, "Rubata")
+        database.delete_category(2, 1)
+        database.delete_product(2, 1)
+        product = database.get_product_by_id(1, 1)
+        self.assertEqual((product["quantita"], product["soglia_minima"], product["categoria_id"]), (2, 1, 1))
+        self.assertEqual(database.get_category_by_id(1, 1)["nome"], "Cucina")
+
+    async def test_group_members_share_the_inventory(self):
+        group = Chat(-100, "supergroup")
+        anna, luca = User(10, "Anna", False), User(11, "Luca", False)
+        await self.tap("add_cat", anna, group)
+        await self.write("Frigo", anna, group)
+        await self.tap("add_prod_start", anna, group)
+        await self.tap("sel_cat_2", anna, group)
+        for text in ("Uova", "6", "2"):
+            await self.write(text, anna, group)
+
+        await self.tap("show_full_inventory", luca, group)
+        self.assertIn("Uova", self.shown())
+        self.assertNotIn("Latte", self.shown())
+        await self.tap("mod_start", luca, group)
+        await self.tap("mod_prod_2", luca, group)
+        await self.tap("act_stock_minus_2", luca, group)
+        self.assertEqual(database.get_product_by_id(-100, 2)["quantita"], 5)
+        await self.tap("act_move_do_2_2", luca, group)
+        self.assertIn("Gestione: Uova", self.shown())
+        await self.tap("act_delok_2", luca, group)
+        self.assertEqual(database.get_products(-100), [])
+        self.assertEqual(len(database.get_products(1)), 1)
 
 
 if __name__ == "__main__":

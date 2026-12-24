@@ -1,3 +1,8 @@
+"""Accesso ai dati. owner_id è la chat (privata o gruppo) a cui appartiene l'inventario.
+
+Gli ID di prodotti e categorie arrivano dai bottoni e un client modificato può falsificarli:
+ogni query deve quindi filtrare anche per owner_id.
+"""
 import sqlite3
 
 DB_NAME = "homestock.db"
@@ -62,27 +67,27 @@ def get_categories(owner_id):
 
 # --- LE FUNZIONI CHE TI MANCAVANO ---
 
-def get_category_by_id(cat_id):
+def get_category_by_id(owner_id, cat_id):
     """Recupera una singola categoria per ID"""
     conn = get_connection()
-    curs = conn.execute("SELECT * FROM categorie WHERE id = ?", (cat_id,))
+    curs = conn.execute("SELECT * FROM categorie WHERE id = ? AND owner_id = ?", (cat_id, owner_id))
     res = curs.fetchone()
     conn.close()
     return res
 
-def count_products_in_category(cat_id):
+def count_products_in_category(owner_id, cat_id):
     """Conta quanti prodotti ci sono in una categoria"""
     conn = get_connection()
-    curs = conn.execute("SELECT COUNT(*) FROM prodotti WHERE categoria_id = ?", (cat_id,))
+    curs = conn.execute("SELECT COUNT(*) FROM prodotti WHERE categoria_id = ? AND owner_id = ?", (cat_id, owner_id))
     count = curs.fetchone()[0]
     conn.close()
     return count
 
-def update_category_name(cat_id, new_name):
+def update_category_name(owner_id, cat_id, new_name):
     """Rinomina una categoria"""
     conn = get_connection()
     try:
-        conn.execute("UPDATE categorie SET nome = ? WHERE id = ?", (new_name, cat_id))
+        conn.execute("UPDATE categorie SET nome = ? WHERE id = ? AND owner_id = ?", (new_name, cat_id, owner_id))
         conn.commit()
         return True
     except sqlite3.IntegrityError:
@@ -90,13 +95,13 @@ def update_category_name(cat_id, new_name):
     finally:
         conn.close()
 
-def delete_category(cat_id):
+def delete_category(owner_id, cat_id):
     """Elimina una categoria e imposta i suoi prodotti come 'Senza Categoria'"""
     conn = get_connection()
     # 1. Prima scolleghiamo i prodotti (li rendiamo orfani manualmente)
-    conn.execute("UPDATE prodotti SET categoria_id = NULL WHERE categoria_id = ?", (cat_id,))
+    conn.execute("UPDATE prodotti SET categoria_id = NULL WHERE categoria_id = ? AND owner_id = ?", (cat_id, owner_id))
     # 2. Poi cancelliamo la categoria
-    conn.execute("DELETE FROM categorie WHERE id = ?", (cat_id,))
+    conn.execute("DELETE FROM categorie WHERE id = ? AND owner_id = ?", (cat_id, owner_id))
     conn.commit()
     conn.close()
 
@@ -105,13 +110,15 @@ def delete_category(cat_id):
 # ==========================
 
 def add_product(owner_id, categoria_id, nome, quantita, soglia):
+    """Restituisce False se la categoria non esiste in questo inventario"""
     conn = get_connection()
-    conn.execute('''
+    curs = conn.execute('''
         INSERT INTO prodotti (owner_id, categoria_id, nome, quantita, soglia_minima)
-        VALUES (?, ?, ?, ?, ?)
-    ''', (owner_id, categoria_id, nome, quantita, soglia))
+        SELECT owner_id, id, ?, ?, ? FROM categorie WHERE id = ? AND owner_id = ?
+    ''', (nome, quantita, soglia, categoria_id, owner_id))
     conn.commit()
     conn.close()
+    return curs.rowcount > 0
 
 def get_products(owner_id):
     conn = get_connection()
@@ -153,44 +160,51 @@ def get_orphaned_products(owner_id):
 # SEZIONE MODIFICA PRODOTTI
 # ==========================
 
-def get_products_by_category(category_id):
+def get_products_by_category(owner_id, category_id):
     conn = get_connection()
-    query = "SELECT * FROM prodotti WHERE categoria_id = ?"
-    curs = conn.execute(query, (category_id,))
+    query = "SELECT * FROM prodotti WHERE categoria_id = ? AND owner_id = ?"
+    curs = conn.execute(query, (category_id, owner_id))
     result = curs.fetchall()
     conn.close()
     return result
 
-def get_product_by_id(product_id):
+def get_product_by_id(owner_id, product_id):
     conn = get_connection()
-    curs = conn.execute("SELECT * FROM prodotti WHERE id = ?", (product_id,))
+    curs = conn.execute("SELECT * FROM prodotti WHERE id = ? AND owner_id = ?", (product_id, owner_id))
     result = curs.fetchone()
     conn.close()
     return result
 
-def update_product_quantity(product_id, new_quantity):
+def update_product_quantity(owner_id, product_id, new_quantity):
     conn = get_connection()
-    conn.execute("UPDATE prodotti SET quantita = ? WHERE id = ?", (new_quantity, product_id))
+    conn.execute("UPDATE prodotti SET quantita = ? WHERE id = ? AND owner_id = ?", (new_quantity, product_id, owner_id))
     conn.commit()
     conn.close()
 
-def update_product_threshold(product_id, new_threshold):
+def update_product_threshold(owner_id, product_id, new_threshold):
     conn = get_connection()
-    conn.execute("UPDATE prodotti SET soglia_minima = ? WHERE id = ?", (new_threshold, product_id))
+    conn.execute("UPDATE prodotti SET soglia_minima = ? WHERE id = ? AND owner_id = ?", (new_threshold, product_id, owner_id))
     conn.commit()
     conn.close()
 
-def update_product_category(product_id, new_category_id):
+def update_product_category(owner_id, product_id, new_category_id):
+    """Restituisce False se il prodotto o la categoria non esistono in questo inventario"""
     conn = get_connection()
-    conn.execute("UPDATE prodotti SET categoria_id = ? WHERE id = ?", (new_category_id, product_id))
+    curs = conn.execute('''
+        UPDATE prodotti SET categoria_id = ?
+        WHERE id = ? AND owner_id = ? AND EXISTS (SELECT 1 FROM categorie WHERE id = ? AND owner_id = ?)
+    ''', (new_category_id, product_id, owner_id, new_category_id, owner_id))
     conn.commit()
     conn.close()
+    return curs.rowcount > 0
 
-def delete_product(product_id):
+def delete_product(owner_id, product_id):
+    """Restituisce False se il prodotto non esiste in questo inventario"""
     conn = get_connection()
-    conn.execute("DELETE FROM prodotti WHERE id = ?", (product_id,))
+    curs = conn.execute("DELETE FROM prodotti WHERE id = ? AND owner_id = ?", (product_id, owner_id))
     conn.commit()
     conn.close()
+    return curs.rowcount > 0
 
 if __name__ == '__main__':
     init_db()

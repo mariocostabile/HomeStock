@@ -103,12 +103,13 @@ async def list_categories_for_edit(update: Update, context: ContextTypes.DEFAULT
 
 # --- FUNZIONE HELPER PER DISEGNARE IL PANNELLO ---
 async def render_category_panel(query, cat_id):
-    cat = database.get_category_by_id(cat_id)
+    owner_id = query.message.chat_id
+    cat = database.get_category_by_id(owner_id, cat_id)
 
     if not cat:
         return False
 
-    n_prod = database.count_products_in_category(cat_id)
+    n_prod = database.count_products_in_category(owner_id, cat_id)
 
     text = (
         f"📂 **Modifica: {escape_markdown(cat['nome'])}**\n"
@@ -144,18 +145,19 @@ async def show_category_panel(update: Update, context: ContextTypes.DEFAULT_TYPE
 async def handle_category_actions(update: Update, context: ContextTypes.DEFAULT_TYPE):
     query = update.callback_query
     action = query.data
+    owner_id = update.effective_chat.id
     cat_id = context.user_data.get('edit_cat_id')
 
     if action == 'edit_cat_list':
         return await list_categories_for_edit(update, context)
 
     if action == 'act_cat_delete':
-        cat = database.get_category_by_id(cat_id)
+        cat = database.get_category_by_id(owner_id, cat_id)
         if not cat:
             return await list_categories_for_edit(update, context)
         await query.answer()
         text = f"🗑️ **Eliminare {escape_markdown(cat['nome'])}?**"
-        n_prod = database.count_products_in_category(cat_id)
+        n_prod = database.count_products_in_category(owner_id, cat_id)
         if n_prod:
             text += f"\nProdotti che finiranno in \"Senza Categoria\": {n_prod}"
         # L'ID sta nel bottone: la conferma elimina sempre la categoria mostrata qui
@@ -165,7 +167,7 @@ async def handle_category_actions(update: Update, context: ContextTypes.DEFAULT_
         return constants.AZIONI_CATEGORIA
 
     if action.startswith('act_cat_delok_'):
-        database.delete_category(action.split("_")[-1])
+        database.delete_category(owner_id, action.split("_")[-1])
         context.user_data['flash_msg'] = "🗑️ **Categoria eliminata con successo!**"
         return await list_categories_for_edit(update, context)
 
@@ -187,7 +189,7 @@ async def save_renamed_category(update: Update, context: ContextTypes.DEFAULT_TY
     new_name = update.message.text
     cat_id = context.user_data['edit_cat_id']
 
-    if database.update_category_name(cat_id, new_name):
+    if database.update_category_name(update.effective_chat.id, cat_id, new_name):
         context.user_data['flash_msg'] = f"✅ Rinomina completata: **{escape_markdown(new_name)}**"
         return await list_categories_for_edit(update, context)
     else:
