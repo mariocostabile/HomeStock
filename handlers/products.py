@@ -1,15 +1,17 @@
+import asyncio
+import logging
 import math
 
 from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup
+from telegram.error import TelegramError
 from telegram.ext import ContextTypes, ConversationHandler
 from telegram.helpers import escape_markdown
+import accounts
 import database
 import constants
 import utils
 
-SHOPPING_LIST_TITLE = "🚨 Lista della spesa"
-INVENTORY_TITLE = "📋 Inventario completo"
-DUPLICATE_TEXT = "⚠️ In questa categoria c'è già un prodotto con questo nome."
+logger = logging.getLogger(__name__)
 
 
 # --- MENU PRODOTTI ---
@@ -48,7 +50,7 @@ async def show_full_inventory(update: Update, context: ContextTypes.DEFAULT_TYPE
     products = database.get_products(owner_id)
 
     # shopping_list_mode=False (default) -> Inventario standard
-    message_text = utils.format_inventory_message(products, title=INVENTORY_TITLE, shopping_list_mode=False)
+    message_text = utils.format_inventory_message(products)
 
     buttons = utils.create_send_buttons(message_text, 'print_full_inventory') if products else []
     await show_page(query, message_text, 'show_full_inventory', buttons)
@@ -69,7 +71,7 @@ async def show_shopping_list(update: Update, context: ContextTypes.DEFAULT_TYPE)
         buttons = []
     else:
         # shopping_list_mode=True -> Divide Rossi e Gialli
-        message_text = utils.format_inventory_message(products, title=SHOPPING_LIST_TITLE, shopping_list_mode=True)
+        message_text = utils.format_inventory_message(products, shopping_list_mode=True)
         buttons = utils.create_send_buttons(message_text, 'print_shopping_list')
 
     await show_page(query, message_text, 'show_shopping_list', buttons)
@@ -78,45 +80,43 @@ async def show_shopping_list(update: Update, context: ContextTypes.DEFAULT_TYPE)
 
 # --- FUNZIONI DI STAMPA ---
 
-async def print_shopping_list_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    query = update.callback_query
-    await query.answer()
-
-    # MODIFICA: Chat ID per recuperare i dati
-    chat_id = update.effective_chat.id
-    products = database.get_low_stock_products(chat_id)
-
-    if not products: return
-
-    # shopping_list_mode=True -> Divide Rossi e Gialli
-    message_text = utils.format_inventory_message(products, title=SHOPPING_LIST_TITLE, shopping_list_mode=True)
-
-    await query.message.delete()
+async def send_list(bot, chat_id, shopping_list_mode):
+    get = database.get_low_stock_products if shopping_list_mode else database.get_products
+    message_text = utils.format_inventory_message(get(chat_id), shopping_list_mode)
     for page in utils.split_pages(message_text):
-        await context.bot.send_message(chat_id=chat_id, text=page, parse_mode='Markdown')
+        await bot.send_message(chat_id=chat_id, text=page, parse_mode='Markdown')
 
-    menu_text = f"Eccoci tornati al menu principale."
-    menu_markup = utils.get_main_menu_keyboard()
-    await context.bot.send_message(chat_id=chat_id, text=menu_text, reply_markup=menu_markup)
+
+async def send_list_and_menu(update, context, shopping_list_mode):
+    query = update.callback_query
+    chat_id = update.effective_chat.id
+    await query.answer()
+    await query.message.delete()
+    await send_list(context.bot, chat_id, shopping_list_mode)
+    await context.bot.send_message(chat_id=chat_id, text="Eccoci tornati al menu principale.",
+                                   reply_markup=utils.get_main_menu_keyboard())
+
+
+async def print_shopping_list_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    await send_list_and_menu(update, context, shopping_list_mode=True)
 
 
 async def print_full_inventory_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    query = update.callback_query
-    await query.answer()
+    await send_list_and_menu(update, context, shopping_list_mode=False)
 
-    # MODIFICA: Chat ID
-    chat_id = update.effective_chat.id
-    products = database.get_products(chat_id)
 
-    message_text = utils.format_inventory_message(products, title=INVENTORY_TITLE)
-
-    await query.message.delete()
-    for page in utils.split_pages(message_text):
-        await context.bot.send_message(chat_id=chat_id, text=page, parse_mode='Markdown')
-
-    menu_text = f"Eccoci tornati al menu principale."
-    menu_markup = utils.get_main_menu_keyboard()
-    await context.bot.send_message(chat_id=chat_id, text=menu_text, reply_markup=menu_markup)
+async def send_requested_lists(bot):
+    """Invia le liste chieste dalla web app. In privato la chat ha lo stesso ID dell'utente"""
+    while True:
+        try:
+            for user_id, name in accounts.take_requests():
+                try:
+                    await send_list(bot, user_id, name == "shopping")
+                except TelegramError as e:
+                    logger.error(f"Lista chiesta dalla web app non inviata: {e}")
+        except Exception:
+            logger.exception("Errore nelle liste chieste dalla web app")
+        await asyncio.sleep(2)
 
 
 # --- INSERIMENTO PRODOTTI ---
@@ -170,7 +170,7 @@ async def step_3_ask_qty(update: Update, context: ContextTypes.DEFAULT_TYPE):
         products = database.get_products_by_category(update.effective_chat.id, context.user_data['temp_cat_id'])
         if database.find_name(products, update.message.text):
             keyboard = [[InlineKeyboardButton("🔙 Indietro", callback_data='back_to_step_1')]]
-            await update.message.reply_text(f"{DUPLICATE_TEXT} Scrivi un altro nome:",
+            await update.message.reply_text(f"⚠️ {database.DUPLICATE_PRODUCT} Scrivi un altro nome:",
                                             reply_markup=InlineKeyboardMarkup(keyboard))
             return constants.NOME_PRODOTTO
         context.user_data['temp_nome'] = update.message.text
@@ -248,8 +248,8 @@ async def step_5_save_final(update: Update, context: ContextTypes.DEFAULT_TYPE):
             qty,
             input_soglia
         )
-    except database.DuplicateName:
-        await update.message.reply_text(DUPLICATE_TEXT, reply_markup=utils.get_main_menu_keyboard())
+    except database.Refused as e:
+        await update.message.reply_text(f"⚠️ {e}", reply_markup=utils.get_main_menu_keyboard())
         return ConversationHandler.END
     if not added:
         await update.message.reply_text("⚠️ Categoria non trovata, prodotto non aggiunto.",
@@ -400,9 +400,9 @@ async def save_renamed_product(update: Update, context: ContextTypes.DEFAULT_TYP
         return constants.RINOMINA_PRODOTTO
     try:
         renamed = database.rename_product(owner_id, prod_id, update.message.text)
-    except database.DuplicateName:
+    except database.Refused as e:
         keyboard = [[InlineKeyboardButton("🔙 Annulla", callback_data=f"mod_prod_{prod_id}")]]
-        await update.message.reply_text(f"{DUPLICATE_TEXT} Scrivi un altro nome:",
+        await update.message.reply_text(f"⚠️ {e} Scrivi un altro nome:",
                                         reply_markup=InlineKeyboardMarkup(keyboard))
         return constants.RINOMINA_PRODOTTO
     if not renamed:
@@ -531,8 +531,8 @@ async def manage_product_selection(update: Update, context: ContextTypes.DEFAULT
             new_cat_id = parts[4]
             try:
                 moved = database.update_product_category(owner_id, prod_id, new_cat_id)
-            except database.DuplicateName:
-                await query.answer(DUPLICATE_TEXT, show_alert=True)
+            except database.Refused as e:
+                await query.answer(f"⚠️ {e}", show_alert=True)
                 return constants.MODIFICA_PRODOTTO
             if not moved:
                 await query.answer("Errore: Prodotto o categoria non trovati.", show_alert=True)
@@ -545,23 +545,13 @@ async def manage_product_selection(update: Update, context: ContextTypes.DEFAULT
             return constants.MODIFICA_PRODOTTO
 
         target, action, prod_id = parts[1], parts[2], parts[3]
-        prod = database.get_product_by_id(owner_id, prod_id)
-        if not prod:
+        column = "quantita" if target == "stock" else "soglia_minima"
+        if not database.step_product(owner_id, prod_id, column, 1 if action == "plus" else -1):
             await query.answer("Errore: Prodotto non trovato.", show_alert=True)
             return constants.MODIFICA_PRODOTTO
 
-        if target == "stock":
-            new_val = prod['quantita'] + 1 if action == "plus" else prod['quantita'] - 1
-            new_val = min(max(new_val, 0), constants.MAX_QUANTITY)
-            database.update_product_quantity(owner_id, prod_id, new_val)
-            await query.answer(f"Quantità: {new_val:g}")
-        elif target == "thr":
-            new_val = prod['soglia_minima'] + 1 if action == "plus" else prod['soglia_minima'] - 1
-            new_val = min(max(new_val, 0), constants.MAX_QUANTITY)
-            database.update_product_threshold(owner_id, prod_id, new_val)
-            await query.answer(f"Minimo: {new_val:g}")
-
         updated_prod = database.get_product_by_id(owner_id, prod_id)
+        await query.answer(f"{'Quantità' if target == 'stock' else 'Minimo'}: {updated_prod[column]:g}")
         await show_control_panel(query, updated_prod)
         return constants.MODIFICA_PRODOTTO
 

@@ -1,4 +1,5 @@
 """Prova il bot intero senza rete e con un database temporaneo: python -m unittest"""
+import asyncio
 import datetime
 import json
 import os
@@ -35,6 +36,7 @@ class FakeTelegram(BaseRequest):
     calls = []
     edit_error = None
     admins = []
+    blocked_by = None
 
     def __init__(self, **kwargs):
         pass
@@ -53,6 +55,8 @@ class FakeTelegram(BaseRequest):
         self.calls.append((name, params))
         if name == "editMessageText" and self.edit_error:
             return 400, json.dumps({"ok": False, "description": self.edit_error}).encode()
+        if self.blocked_by and params.get("chat_id") == self.blocked_by:
+            return 403, json.dumps({"ok": False, "description": "Forbidden: bot was blocked by the user"}).encode()
         if name == "getMe":
             result = {"id": 1, "is_bot": True, "first_name": "Bot", "username": "bot"}
         elif name in ("editMessageText", "sendMessage"):
@@ -85,6 +89,7 @@ class BotTest(unittest.IsolatedAsyncioTestCase):
         FakeTelegram.calls = []
         FakeTelegram.edit_error = None
         FakeTelegram.admins = []
+        FakeTelegram.blocked_by = None
 
         runpy.run_path(str(Path(__file__).with_name("main.py")), run_name="__main__")
         self.app = captured[0]
@@ -824,15 +829,34 @@ class BotTest(unittest.IsolatedAsyncioTestCase):
         self.assertIn("in privato", self.shown())
         self.assertNotIn("reply_markup", str(FakeTelegram.calls))
 
+    async def test_lists_requested_from_the_web_are_delivered(self):
+        database.add_category(2, "Bagno")
+        database.add_product(2, 2, "Sapone", 0, 1)
+        accounts.request_list(3, "inventory")
+        accounts.request_list(1, "inventory")
+        accounts.request_list(2, "shopping")
+        FakeTelegram.blocked_by = 3  # chi ha bloccato il bot non ferma gli altri
+        FakeTelegram.calls.clear()
+        with self.assertLogs(level="ERROR"):
+            await self.app.post_init(self.app)
+            self.addAsyncCleanup(self.app.post_stop, self.app)
+            await asyncio.sleep(0.3)
+        sent = {p["chat_id"]: p["text"] for name, p in FakeTelegram.calls if name == "sendMessage"}
+        self.assertIn("Latte", sent[1])
+        self.assertIn("🔴 **Sapone**: 0 (Min: 1)", sent[2])
+        self.assertNotIn("Latte", sent[2])
+
     async def test_delete_all_data_removes_web_access(self):
         for user_id in (1, 2):
             accounts.set_password(accounts.create_link(user_id), "una password lunga")
         session = accounts.create_session(1)
+        accounts.request_list(1, "inventory")
         await self.write("/cancella_dati")
         self.assertIn("accesso web", self.shown())
         await self.tap("wipe_ok")
         self.assertFalse(accounts.has_account(1))
         self.assertIsNone(accounts.session_user(session))
+        self.assertEqual(accounts.take_requests(), [])
         self.assertTrue(accounts.has_account(2))
 
 

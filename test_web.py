@@ -1,4 +1,4 @@
-"""Prova l'accesso alla web app con un database temporaneo: python -m unittest"""
+"""Prova la web app con un database temporaneo: python -m unittest"""
 import os
 import subprocess
 import sys
@@ -7,6 +7,7 @@ import unittest
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest import mock
+from urllib.parse import parse_qs, urlsplit
 
 os.environ["HOMESTOCK_KEY"] = "ab" * 64
 os.environ["HOMESTOCK_WEB_URL"] = "https://bots.example.ts.net/homestock/"
@@ -14,6 +15,7 @@ os.environ["HOMESTOCK_WEB_URL"] = "https://bots.example.ts.net/homestock/"
 from starlette.testclient import TestClient
 
 import accounts
+import constants
 import database
 import web
 
@@ -28,6 +30,7 @@ class WebTest(unittest.TestCase):
         patch = mock.patch.object(database, "DB_NAME", os.path.join(folder.name, "test.db"))
         patch.start()
         self.addCleanup(patch.stop)
+        database.init_db()
         accounts.init_db()
         self.now = 1_000_000
         clock = mock.patch.object(accounts.time, "time", lambda: self.now)
@@ -148,7 +151,7 @@ class WebTest(unittest.TestCase):
         for origin in ("https://sites.example.ts.net", "https://bots.example.ts.net.evil.com", "null", None):
             headers = {} if origin is None else {"Origin": origin}
             client = TestClient(web.app, base_url=ORIGIN, headers=headers, cookies=dict(browser.cookies))
-            for path in ("/api/logout", "/api/login", "/api/password"):
+            for path in ("/api/logout", "/api/login", "/api/password", "/api/product/delete", "/api/send"):
                 self.assertEqual(client.post(path, json={}).status_code, 403)
         self.assertEqual(self.user(browser), 7)
 
@@ -187,6 +190,157 @@ class WebTest(unittest.TestCase):
         content = Path(database.DB_NAME).read_bytes()
         for secret in (link, session, PASSWORD):
             self.assertNotIn(secret.encode(), content)
+
+    # Inventario
+
+    def do(self, browser, path, status=200, **data):
+        response = browser.post("/api/" + path, json=data)
+        self.assertEqual(response.status_code, status, response.text)
+        return response.json()
+
+    def pantry(self, user_id=7):
+        """Utente con Frigo (Latte 2/1, Uova 0/6) e Bagno vuoto"""
+        browser = self.register(user_id)
+        ids = {}
+        for name in ("Frigo", "Bagno"):
+            state = self.do(browser, "category/add", name=name)
+            ids[name] = str(next(c["id"] for c in state["categories"] if c["name"] == name))
+        for name, quantity, minimum in (("Latte", "2", "1"), ("Uova", "0", "6")):
+            state = self.do(browser, "product/add", name=name, category=ids["Frigo"], quantity=quantity, minimum=minimum)
+            ids[name] = str(next(p["id"] for p in state["products"] if p["name"] == name))
+        return browser, ids
+
+    def product(self, state, name):
+        return next(p for p in state["products"] if p["name"] == name)
+
+    def test_inventory_is_shared_with_the_bot(self):
+        browser, ids = self.pantry()
+        self.assertEqual([(p["nome"], p["quantita"], p["soglia_minima"], p["nome_categoria"])
+                          for p in database.get_products(7)], [("Latte", 2, 1, "Frigo"), ("Uova", 0, 6, "Frigo")])
+        database.update_product_quantity(7, ids["Latte"], 9)
+        state = browser.get("/api/inventory").json()
+        self.assertEqual(state["id"], 7)
+        self.assertEqual([c["name"] for c in state["categories"]], ["Bagno", "Frigo"])
+        self.assertEqual(self.product(state, "Latte"),
+                         {"id": int(ids["Latte"]), "name": "Latte", "category": int(ids["Frigo"]),
+                          "quantity": 9, "minimum": 1})
+
+    def test_change_a_product(self):
+        browser, ids = self.pantry()
+        milk = ids["Latte"]
+        self.assertEqual(self.product(self.do(browser, "product/set", id=milk, field="quantity", value="12"), "Latte")["quantity"], 12)
+        self.assertEqual(self.product(self.do(browser, "product/set", id=milk, field="minimum", value="3"), "Latte")["minimum"], 3)
+        self.assertEqual(self.product(self.do(browser, "product/step", id=milk, field="quantity", step="-1"), "Latte")["quantity"], 11)
+        self.do(browser, "product/set", id=milk, field="quantity", value="0")
+        self.assertEqual(self.product(self.do(browser, "product/step", id=milk, field="quantity", step="-1"), "Latte")["quantity"], 0)
+        self.do(browser, "product/set", id=milk, field="quantity", value="9999")
+        self.assertEqual(self.product(self.do(browser, "product/step", id=milk, field="quantity", step="1"), "Latte")["quantity"], 9999)
+        self.do(browser, "product/rename", id=milk, name="  Latte   intero ")
+        state = self.do(browser, "product/move", id=milk, category=ids["Bagno"])
+        self.assertEqual(self.product(state, "Latte intero")["category"], int(ids["Bagno"]))
+        self.assertEqual([p["name"] for p in self.do(browser, "product/delete", id=milk)["products"]], ["Uova"])
+
+    def test_taps_sent_together_are_all_counted(self):
+        browser, ids = self.pantry()
+        with ThreadPoolExecutor(8) as pool:
+            list(pool.map(lambda _: database.step_product(7, ids["Latte"], "quantita", 1), range(20)))
+        self.assertEqual(database.get_product_by_id(7, ids["Latte"])["quantita"], 22)
+
+    def test_categories(self):
+        browser, ids = self.pantry()
+        self.assertIn("già", self.do(browser, "category/add", 409, name="FRIGO")["error"])
+        self.assertIn("già", self.do(browser, "category/rename", 409, id=ids["Bagno"], name="frigo")["error"])
+        state = self.do(browser, "category/rename", id=ids["Bagno"], name="Cantina")
+        self.assertEqual([c["name"] for c in state["categories"]], ["Cantina", "Frigo"])
+        state = self.do(browser, "category/delete", id=ids["Frigo"])
+        self.assertEqual([p["category"] for p in state["products"]], [None, None])
+        self.assertIn("non trovata", self.do(browser, "category/rename", 409, id=ids["Frigo"], name="Altro")["error"])
+
+    def test_wrong_values_are_explained_and_change_nothing(self):
+        browser, ids = self.pantry()
+        before = database.get_products(7) + database.get_categories(7)
+        for path, data, reason in (
+            ("product/add", {"name": "LATTE", "category": ids["Frigo"], "quantity": "1", "minimum": "1"}, "già"),
+            ("product/add", {"name": " ", "category": ids["Frigo"], "quantity": "1", "minimum": "1"}, "nome"),
+            ("product/add", {"name": "b" * 51, "category": ids["Frigo"], "quantity": "1", "minimum": "1"}, "50"),
+            ("product/add", {"name": "Pa\x00ne", "category": ids["Frigo"], "quantity": "1", "minimum": "1"}, "nome"),
+            ("product/add", {"name": "Pane", "category": ids["Frigo"], "quantity": "1,5", "minimum": "1"}, "intero"),
+            ("product/add", {"name": "Pane", "category": "999", "quantity": "1", "minimum": "1"}, "non trovat"),
+            ("product/add", {"name": "Pane", "category": "9" * 30, "quantity": "1", "minimum": "1"}, "non trovat"),
+            ("product/rename", {"id": ids["Uova"], "name": "latte"}, "già"),
+            ("product/rename", {"id": "999", "name": "Pane"}, "non trovat"),
+            ("product/set", {"id": ids["Latte"], "field": "quantity", "value": "10000"}, "9999"),
+            ("product/set", {"id": ids["Latte"], "field": "quantity", "value": "-1"}, "intero"),
+            ("product/set", {"id": "999", "field": "quantity", "value": "1"}, "non trovat"),
+            ("product/step", {"id": "x", "field": "quantity", "step": "1"}, "non trovat"),
+            ("product/move", {"id": ids["Latte"], "category": "999"}, "non trovat"),
+            ("category/add", {"name": ""}, "nome"),
+        ):
+            with self.subTest(path=path, data=data):
+                self.assertIn(reason, self.do(browser, path, 409, **data)["error"])
+        for path, data in (("product/set", {"id": ids["Latte"], "field": "owner_id", "value": "1"}),
+                           ("product/step", {"id": ids["Latte"], "field": "quantity", "step": "50"}),
+                           ("product/delete", {}), ("send", {"list": "altro"})):
+            with self.subTest(path=path, data=data):
+                self.do(browser, path, 400, **data)
+        self.assertEqual(database.get_products(7) + database.get_categories(7), before)
+
+    def test_limits(self):
+        browser, ids = self.pantry()
+        with mock.patch.object(constants, "MAX_PRODUCTS", 2), mock.patch.object(constants, "MAX_CATEGORIES", 2):
+            self.assertIn("massimo di 2 prodotti", self.do(browser, "product/add", 409, name="Pane", category=ids["Bagno"],
+                                                           quantity="1", minimum="1")["error"])
+            self.assertIn("massimo di 2 categorie", self.do(browser, "category/add", 409, name="Cantina")["error"])
+
+    def test_every_user_reaches_only_their_inventory(self):
+        browser, ids = self.pantry()
+        other = self.register(8)
+        self.do(other, "category/add", name="Mia")
+        mine = str(database.get_categories(8)[0]["id"])
+        before = database.get_products(7) + database.get_categories(7)
+        self.assertEqual(other.get("/api/inventory").json()["products"], [])
+        requests = (
+            ("category/rename", {"id": ids["Frigo"], "name": "Rubata"}), ("category/delete", {"id": ids["Frigo"]}),
+            ("product/add", {"name": "X", "category": ids["Frigo"], "quantity": "1", "minimum": "1"}),
+            ("product/rename", {"id": ids["Latte"], "name": "Rubato"}), ("product/delete", {"id": ids["Latte"]}),
+            ("product/set", {"id": ids["Latte"], "field": "quantity", "value": "77"}),
+            ("product/step", {"id": ids["Latte"], "field": "quantity", "step": "1"}),
+            ("product/move", {"id": ids["Latte"], "category": mine}), ("send", {"list": "inventory"}))
+        for path, data in requests:
+            with self.subTest(path=path):
+                self.assertNotIn("Latte", other.post("/api/" + path, json=data).text)
+                self.assertEqual(self.browser().post("/api/" + path, json=data).status_code, 401)
+        self.assertEqual(self.browser().get("/api/inventory").status_code, 401)
+        self.assertEqual(database.get_products(7) + database.get_categories(7), before)
+        self.assertEqual(database.get_products(8), [])
+
+    def test_lists_for_whatsapp(self):
+        browser, ids = self.pantry()
+        send = browser.get("/api/inventory").json()["send"]
+        text = parse_qs(urlsplit(send["shopping"]["whatsapp"]).query)["text"][0]
+        self.assertEqual(text, send["shopping"]["text"])
+        self.assertIn("🔴 *Uova*: 0 (Min: 6)", text)
+        self.assertNotIn("Latte", text)
+        self.assertIn("🟢 *Latte*: 2 (Min: 1)", send["inventory"]["text"])
+        with mock.patch.object(constants, "WHATSAPP_URL_LENGTH", 50):
+            self.assertIsNone(browser.get("/api/inventory").json()["send"]["shopping"]["whatsapp"])
+
+    def test_send_leaves_a_request_for_the_bot(self):
+        browser, ids = self.pantry()
+        self.do(browser, "send", list="shopping")
+        self.assertIn("Aspetta", self.do(browser, "send", 409, list="inventory")["error"])
+        self.assertEqual(accounts.take_requests(), [(7, "shopping")])
+        self.assertEqual(accounts.take_requests(), [])
+        self.assertIn("Aspetta", self.do(browser, "send", 409, list="inventory")["error"])
+        self.now += accounts.SEND_SECONDS
+        self.do(browser, "send", list="inventory")
+        self.now += accounts.REQUEST_SECONDS  # il bot era spento: una lista vecchia non serve più
+        self.assertEqual(accounts.take_requests(), [])
+
+    def test_page_works_without_the_final_slash(self):
+        page = self.browser().get("/").text
+        self.assertIn('src="/homestock/app.js"', page)
+        self.assertIn('href="/homestock/style.css"', page)
 
     def test_web_app_runs_without_the_telegram_token(self):
         env = {k: v for k, v in os.environ.items() if k != "TELEGRAM_TOKEN"}

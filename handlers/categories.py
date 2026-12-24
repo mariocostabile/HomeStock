@@ -56,10 +56,13 @@ async def save_category(update: Update, context: ContextTypes.DEFAULT_TYPE):
     # MODIFICA: Usiamo la CHAT come proprietario
     owner_id = update.effective_chat.id
 
-    if database.add_category(owner_id, nome):
-        msg = f"✅ Categoria **{escape_markdown(nome)}** creata!"
-    else:
-        msg = f"❌ La categoria **{escape_markdown(nome)}** esiste già!"
+    try:
+        if database.add_category(owner_id, nome):
+            msg = f"✅ Categoria **{escape_markdown(nome)}** creata!"
+        else:
+            msg = f"❌ La categoria **{escape_markdown(nome)}** esiste già!"
+    except database.Refused as e:
+        msg = f"⚠️ {e}"
 
     buttons = [InlineKeyboardButton("➕ Ancora una", callback_data='add_cat')]
     markup = utils.create_smart_grid(buttons, back_button_data='back_to_cat_menu')
