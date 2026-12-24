@@ -446,6 +446,19 @@ class WebTest(unittest.TestCase):
         self.assertTrue(accounts.request_list(7, -100, "shopping"))
         self.assertEqual(accounts.take_requests(), [(-100, "shopping")])
 
+    def test_access_is_renewed_while_in_use(self):
+        browser = self.register()
+        self.assertNotIn("set-cookie", browser.get("/api/inventory").headers)  # appena fatto: niente da rinnovare
+        for _ in range(3):
+            self.now += accounts.SESSION_SECONDS - 60
+            renewed = browser.get("/api/inventory")
+            self.assertEqual(renewed.status_code, 200)
+            cookie = renewed.headers["set-cookie"]
+            for part in ("Secure", "HttpOnly", "SameSite=strict", f"Max-Age={accounts.SESSION_SECONDS}"):
+                self.assertIn(part, cookie)
+        self.now += accounts.SESSION_SECONDS  # mai usato per tutto il periodo
+        self.assertEqual(browser.get("/api/inventory").status_code, 401)
+
     # Applicazione sul telefono
 
     def test_can_be_installed(self):

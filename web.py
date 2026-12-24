@@ -86,11 +86,14 @@ def error(text, status=400):
     return JSONResponse({"error": text}, status)
 
 
-async def logged_in(user_id):
-    response = JSONResponse({"id": user_id})
-    response.set_cookie(COOKIE, await run_in_threadpool(accounts.create_session, user_id),
-                        max_age=accounts.SESSION_SECONDS, path="/", secure=True, httponly=True, samesite="strict")
+def with_session(response, token):
+    response.set_cookie(COOKIE, token, max_age=accounts.SESSION_SECONDS, path="/", secure=True, httponly=True,
+                        samesite="strict")
     return response
+
+
+async def logged_in(user_id):
+    return with_session(JSONResponse({"id": user_id}), await run_in_threadpool(accounts.create_session, user_id))
 
 
 async def login(request):
@@ -249,7 +252,8 @@ def for_user(action, *names):
         return inventory(user_id, owner_id)
 
     async def endpoint(request):
-        user_id = await run_in_threadpool(accounts.session_user, request.cookies.get(COOKIE, ""))
+        token = request.cookies.get(COOKIE, "")
+        user_id = await run_in_threadpool(accounts.session_user, token)
         if user_id is None:
             return error("Accesso scaduto: entra di nuovo.", 401)
         group = request.query_params.get("group")
@@ -259,7 +263,8 @@ def for_user(action, *names):
         if fields is None:
             return error("Richiesta non valida.")
         try:
-            return JSONResponse(await run_in_threadpool(run, user_id, user_id if group is None else int(group), fields))
+            response = JSONResponse(await run_in_threadpool(run, user_id, user_id if group is None else int(group), fields))
+            return with_session(response, token) if await run_in_threadpool(accounts.renew_session, token) else response
         except database.Refused as e:
             return error(str(e), 409)
         except KeyError:
