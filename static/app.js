@@ -182,8 +182,8 @@ function status({ quantity, minimum }) {
   return ["🟢", "Ne hai abbastanza", "full"];
 }
 
-// Quanto è piena la barra: a metà si è al minimo, piena con il doppio. Mai del tutto vuota, così il rosso si vede
-const level = ({ quantity, minimum }) => minimum ? Math.min(Math.max(quantity / (2 * minimum), .06), 1) : quantity ? 1 : .06;
+// Quanto è piena la barra: un quarto al minimo, piena con quattro volte tanto. Mai del tutto vuota, così il rosso si vede
+const level = ({ quantity, minimum }) => minimum ? Math.min(Math.max(quantity / (4 * minimum), .04), 1) : quantity ? 1 : .04;
 
 function fill(product) {
   const node = el("span", { className: "fill" });
@@ -526,7 +526,7 @@ function settings() {
     toggle("dark", "Aspetto", `${isDark() ? "Sera" : "Giorno"}: ${STYLES[styleName()]}`, isDark(), ["sun", "moon"],
       dark => change({ dark })),
     toggle("kitchen", look.kitchen ? "Tablet in cucina" : "Modalità normale",
-      look.kitchen ? "Schermo fisso, in orizzontale" : "Tocca per usarlo come tablet fisso in cucina", look.kitchen,
+      look.kitchen ? "Schermo fisso con bottoni grandi" : "Tocca per usarlo come tablet fisso in cucina", look.kitchen,
       ["phone", "tablet"], kitchen => {
         setLook({ kitchen });
         play("ok");
