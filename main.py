@@ -62,6 +62,8 @@ if __name__ == '__main__':
     menu_handlers = [
         CommandHandler("start", common.start),
         CommandHandler("cancel", common.cancel),
+        CommandHandler("cancella_dati", common.ask_delete_all),
+        CallbackQueryHandler(common.delete_all, pattern='^wipe_ok$'),
         CallbackQueryHandler(common.start, pattern='^main_menu$'),
         CallbackQueryHandler(categories.menu_categorie, pattern='^menu_categorie$'),
         CallbackQueryHandler(products.menu_prodotti, pattern='^menu_prodotti$'),
@@ -142,6 +144,8 @@ if __name__ == '__main__':
     app.add_handlers(menu_handlers)
 
     app.add_handler(CommandHandler("help", common.help_command))
+    app.add_handler(CommandHandler("privacy", common.privacy))
+    app.add_handler(MessageHandler(filters.StatusUpdate.MIGRATE, common.group_migrated))
 
     # Prints
     app.add_handler(CallbackQueryHandler(products.print_shopping_list_text, pattern='^print_shopping_list$'))

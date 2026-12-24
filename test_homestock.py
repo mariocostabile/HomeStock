@@ -31,6 +31,7 @@ class FakeTelegram(BaseRequest):
     """Risponde al posto di Telegram e registra le chiamate del bot."""
     calls = []
     edit_error = None
+    admins = []
 
     def __init__(self, **kwargs):
         pass
@@ -53,6 +54,12 @@ class FakeTelegram(BaseRequest):
             result = {"id": 1, "is_bot": True, "first_name": "Bot", "username": "bot"}
         elif name in ("editMessageText", "sendMessage"):
             result = {"message_id": 1, "date": 0, "chat": {"id": 1, "type": "private"}, "text": "x"}
+        elif name == "getChatAdministrators":
+            result = [{"status": "administrator", "user": {"id": i, "is_bot": False, "first_name": "Admin"},
+                       **dict.fromkeys(("can_be_edited", "is_anonymous", "can_manage_chat", "can_delete_messages",
+                                        "can_manage_video_chats", "can_restrict_members", "can_promote_members",
+                                        "can_change_info", "can_invite_users", "can_post_stories", "can_edit_stories",
+                                        "can_delete_stories"), False)} for i in self.admins]
         else:
             result = True
         return 200, json.dumps({"ok": True, "result": result}).encode()
@@ -74,6 +81,7 @@ class BotTest(unittest.IsolatedAsyncioTestCase):
             self.addCleanup(patch.stop)
         FakeTelegram.calls = []
         FakeTelegram.edit_error = None
+        FakeTelegram.admins = []
 
         runpy.run_path(str(Path(__file__).with_name("main.py")), run_name="__main__")
         self.app = captured[0]
@@ -94,9 +102,10 @@ class BotTest(unittest.IsolatedAsyncioTestCase):
         message.set_bot(self.app.bot)
         await self.send(Update(1, callback_query=query))
 
-    async def write(self, text, user=USER, chat=CHAT):
+    async def write(self, text, user=USER, chat=CHAT, **extra):
         entities = [MessageEntity("bot_command", 0, len(text))] if text.startswith("/") else []
-        message = Message(1, datetime.datetime.now(), chat, from_user=user, text=text, entities=entities)
+        message = Message(1, datetime.datetime.now(), chat, from_user=user, text=text, entities=entities,
+                          **extra)
         message.set_bot(self.app.bot)
         await self.send(Update(1, message=message))
 
@@ -585,6 +594,84 @@ class BotTest(unittest.IsolatedAsyncioTestCase):
                                      env={**os.environ, "HOMESTOCK_KEY": key}, capture_output=True, text=True)
                 self.assertNotEqual(run.returncode, 0)
                 self.assertIn("HOMESTOCK_KEY", run.stderr)
+
+    # Dati personali
+
+    async def test_privacy_is_explained(self):
+        await self.write("/privacy")
+        self.assertIn("/cancella_dati", self.shown())
+        await self.write("/help")
+        self.assertIn("/privacy", self.shown())
+
+    async def test_delete_all_data_needs_confirmation(self):
+        database.add_category(2, "Altra chat")
+        database.add_product(2, 2, "Pane", 1, 1)
+        await self.write("/cancella_dati")
+        self.assertIn("1 categorie e 1 prodotti", self.shown())
+        self.assertEqual(self.buttons(), ["main_menu", "wipe_ok"])
+        self.assertEqual(len(database.get_products(1)), 1)
+
+        await self.tap("wipe_ok")
+        self.assertIn("eliminato", self.shown())
+        self.assertEqual(database.get_products(1) + database.get_categories(1), [])
+        self.assertEqual(len(database.get_products(2) + database.get_categories(2)), 2)
+
+        await self.write("/cancella_dati")
+        self.assertIn("vuoto", self.shown())
+
+    async def test_delete_all_data_closes_the_open_operation(self):
+        await self.tap("add_cat")
+        await self.write("/cancella_dati")
+        await self.write("Non una categoria")
+        self.assertEqual(len(database.get_categories(1)), 1)
+
+    async def test_in_groups_only_admins_delete_everything(self):
+        group = Chat(-100, "supergroup")
+        admin, member = User(5, "Admin", False), User(6, "Membro", False)
+        FakeTelegram.admins = [admin.id]
+        database.add_category(-100, "Dispensa")
+
+        await self.write("/cancella_dati", user=member, chat=group)
+        self.assertIn("amministratore", self.shown())
+        self.assertNotIn("wipe_ok", str(FakeTelegram.calls))
+
+        # La conferma aperta da un amministratore non può essere premuta da un altro membro
+        await self.write("/cancella_dati", user=admin, chat=group)
+        self.assertIn("wipe_ok", self.buttons())
+        await self.tap("wipe_ok", user=member, chat=group)
+        self.assertIn("amministratore", self.shown())
+        self.assertEqual(len(database.get_categories(-100)), 1)
+
+        await self.tap("wipe_ok", user=admin, chat=group)
+        self.assertEqual(database.get_categories(-100), [])
+
+    async def test_anonymous_admin_can_delete(self):
+        group = Chat(-100, "supergroup")
+        database.add_category(-100, "Dispensa")
+        await self.write("/cancella_dati", user=User(1087968824, "Group", True), chat=group, sender_chat=group)
+        self.assertIn("wipe_ok", self.buttons())
+
+    async def test_inventory_follows_the_group(self):
+        old, new = Chat(-5, "group"), Chat(-1005, "supergroup")
+        database.add_category(-5, "Frigo")
+        database.add_category(-5, "Bagno")
+        frigo, bagno = 2, 3
+        database.add_product(-5, frigo, "Uova", 6, 2)
+        database.add_product(-5, bagno, "Sapone", 1, 1)
+        # Nel gruppo nuovo qualcuno ha già creato una categoria con lo stesso nome
+        database.add_category(-1005, "Frigo")
+        database.add_product(-1005, 4, "Burro", 1, 1)
+
+        # Telegram avvisa due volte: nel gruppo vecchio e in quello nuovo
+        for chat, extra in ((old, {"migrate_to_chat_id": new.id}), (new, {"migrate_from_chat_id": old.id})):
+            message = Message(1, datetime.datetime.now(), chat, **extra)
+            message.set_bot(self.app.bot)
+            await self.send(Update(1, message=message))
+            self.assertEqual(database.get_products(-5) + database.get_categories(-5), [])
+            self.assertEqual([c["nome"] for c in database.get_categories(-1005)], ["Bagno", "Frigo"])
+            self.assertEqual([(p["nome_categoria"], p["nome"], p["quantita"]) for p in database.get_products(-1005)],
+                             [("Bagno", "Sapone", 1), ("Frigo", "Burro", 1), ("Frigo", "Uova", 6)])
+        self.assertEqual(len(database.get_products(1)), 1)
 
 
 if __name__ == "__main__":
