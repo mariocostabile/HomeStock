@@ -18,7 +18,7 @@ os.environ["TELEGRAM_TOKEN"] = "1:finto"
 os.environ["HOMESTOCK_KEY"] = "ab" * 64
 os.environ["HOMESTOCK_WEB_URL"] = "https://bots.example.ts.net/homestock/"
 
-from telegram import CallbackQuery, Chat, Message, MessageEntity, Update, User
+from telegram import CallbackQuery, Chat, ChatMemberLeft, ChatMemberMember, ChatMemberUpdated, Message, MessageEntity, Update, User
 from telegram.ext import Application
 from telegram.request import BaseRequest
 
@@ -37,6 +37,7 @@ class FakeTelegram(BaseRequest):
     calls = []
     edit_error = None
     admins = []
+    members = {}
     blocked_by = None
 
     def __init__(self, **kwargs):
@@ -67,6 +68,17 @@ class FakeTelegram(BaseRequest):
             result = {"id": 1, "is_bot": True, "first_name": "Bot", "username": "bot"}
         elif name in ("editMessageText", "sendMessage"):
             result = {"message_id": 1, "date": 0, "chat": {"id": 1, "type": "private"}, "text": "x"}
+        elif name == "getChatMember":
+            status = self.members.get(params["user_id"])
+            if status is None:
+                return 400, json.dumps({"ok": False, "description": "Bad Request: user not found"}).encode()
+            result = {"status": status, "user": {"id": params["user_id"], "is_bot": False, "first_name": "X"},
+                      **dict.fromkeys(("can_be_edited", "is_anonymous", "can_manage_chat", "can_delete_messages",
+                                       "can_manage_video_chats", "can_restrict_members", "can_promote_members",
+                                       "can_change_info", "can_invite_users", "can_post_stories", "can_edit_stories",
+                                       "can_delete_stories"), False)}
+            if status == "kicked":
+                result = {"status": status, "user": result["user"], "until_date": 0}
         elif name == "getChatAdministrators":
             result = [{"status": "administrator", "user": {"id": i, "is_bot": False, "first_name": "Admin"},
                        **dict.fromkeys(("can_be_edited", "is_anonymous", "can_manage_chat", "can_delete_messages",
@@ -95,6 +107,7 @@ class BotTest(unittest.IsolatedAsyncioTestCase):
         FakeTelegram.calls = []
         FakeTelegram.edit_error = None
         FakeTelegram.admins = []
+        FakeTelegram.members = {}
         FakeTelegram.blocked_by = None
 
         runpy.run_path(str(Path(__file__).with_name("main.py")), run_name="__main__")
@@ -893,17 +906,79 @@ class BotTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(user_id, "1")
         self.assertEqual(accounts.set_password(token, "una password lunga"), 1)
 
-    async def test_webapp_gives_no_link_in_groups(self):
-        await self.write("/webapp", chat=Chat(-100, "supergroup"))
-        self.assertIn("in privato", self.shown())
-        self.assertNotIn("reply_markup", str(FakeTelegram.calls))
+    GROUP = Chat(-100, "supergroup", title="Coinquilini")
+
+    async def open_group(self):
+        FakeTelegram.members = {1: "administrator"}  # 1 è anche l'ID del bot finto
+        await self.write("/webapp", chat=self.GROUP)
+
+    async def test_webapp_in_a_group_needs_an_admin_bot(self):
+        FakeTelegram.members = {1: "member"}
+        await self.write("/webapp", chat=self.GROUP)
+        self.assertIn("amministratore", self.shown())
+        self.assertFalse(accounts.has_group(-100))
+
+        await self.open_group()
+        markup = next(p["reply_markup"] for _, p in FakeTelegram.calls if "reply_markup" in p)
+        markup = json.loads(markup) if isinstance(markup, str) else markup
+        # Lo vedono tutti: porta al gruppo, ma non dà accesso
+        self.assertEqual(markup["inline_keyboard"][0][0]["url"], "https://bots.example.ts.net/homestock/#/group/-100")
+        self.assertTrue(accounts.has_group(-100))
+
+    async def test_bot_checks_who_is_in_the_group(self):
+        await self.open_group()
+        FakeTelegram.members = {10: "member", 11: "creator", 12: "left", 13: "kicked"}
+        for user_id in (10, 11, 12, 13, 14):
+            self.assertIsNone(accounts.check_member(-100, user_id))
+        await self.app.post_init(self.app)
+        self.addAsyncCleanup(self.app.post_stop, self.app)
+        await asyncio.sleep(0.4)
+        self.assertEqual([accounts.check_member(-100, user_id) for user_id in (10, 11, 12, 13, 14)],
+                         [True, True, False, False, False])
+
+    async def moved(self, kind, user, chat, new):
+        change = ChatMemberUpdated(chat, USER, datetime.datetime.now(), ChatMemberMember(user), new)
+        await self.send(Update(1, **{kind: change}))
+
+    async def test_leaving_the_group_closes_the_web_access(self):
+        await self.open_group()
+        for user_id in (10, 11):
+            accounts.check_member(-100, user_id)
+            accounts.set_member(-100, user_id, True)
+        anna = User(10, "Anna", False)
+        await self.moved("chat_member", anna, self.GROUP, ChatMemberLeft(anna))
+        self.assertEqual([accounts.check_member(-100, user_id) for user_id in (10, 11)], [False, True])
+
+        # Il bot non è più amministratore: non può più verificare nessuno
+        me = User(1, "Bot", True)
+        await self.moved("my_chat_member", me, self.GROUP, ChatMemberMember(me))
+        self.assertFalse(accounts.has_group(-100))
+        self.assertFalse(accounts.check_member(-100, 11))
+
+    async def test_web_access_follows_the_group(self):
+        await self.open_group()
+        accounts.check_member(-100, 10)
+        accounts.set_member(-100, 10, True)
+        message = Message(1, datetime.datetime.now(), self.GROUP, migrate_to_chat_id=-1005)
+        message.set_bot(self.app.bot)
+        await self.send(Update(1, message=message))
+        self.assertEqual(accounts.user_groups(10), [(-1005, "Coinquilini")])
+        self.assertFalse(accounts.has_group(-100))
+
+    async def test_deleting_the_group_inventory_removes_its_web_access(self):
+        await self.open_group()
+        FakeTelegram.admins = [1]
+        await self.write("/cancella_dati", chat=self.GROUP)
+        self.assertIn("accesso web", self.shown())
+        await self.tap("wipe_ok", chat=self.GROUP)
+        self.assertFalse(accounts.has_group(-100))
 
     async def test_lists_requested_from_the_web_are_delivered(self):
         database.add_category(2, "Bagno")
         database.add_product(2, 2, "Sapone", 0, 1)
-        accounts.request_list(3, "inventory")
-        accounts.request_list(1, "inventory")
-        accounts.request_list(2, "shopping")
+        accounts.request_list(3, 3, "inventory")
+        accounts.request_list(1, 1, "inventory")
+        accounts.request_list(2, 2, "shopping")
         FakeTelegram.blocked_by = 3  # chi ha bloccato il bot non ferma gli altri
         FakeTelegram.calls.clear()
         with self.assertLogs(level="ERROR"):
@@ -919,7 +994,7 @@ class BotTest(unittest.IsolatedAsyncioTestCase):
         for user_id in (1, 2):
             accounts.set_password(accounts.create_link(user_id), "una password lunga")
         session = accounts.create_session(1)
-        accounts.request_list(1, "inventory")
+        accounts.request_list(1, 1, "inventory")
         await self.write("/cancella_dati")
         self.assertIn("accesso web", self.shown())
         await self.tap("wipe_ok")

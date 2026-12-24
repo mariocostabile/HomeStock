@@ -9,6 +9,7 @@ import secrets
 import threading
 import time
 
+import crypto
 import database
 
 LINK_SECONDS = 10 * 60
@@ -17,6 +18,9 @@ MAX_FAILURES = 5
 LOCK_SECONDS = 15 * 60
 SEND_SECONDS = 10  # attesa tra due liste inviate su Telegram
 REQUEST_SECONDS = 5 * 60
+MEMBER_SECONDS = 5 * 60  # quanto vale la verifica che un utente è in un gruppo
+REFUSED_SECONDS = 30
+CHECK_SECONDS = 30  # oltre, il bot non ha risposto e la verifica si chiede di nuovo
 MIN_PASSWORD_LENGTH = 12
 MAX_PASSWORD_LENGTH = 200
 OBVIOUS = ("password", "homestock", "telegram", "qwerty", "12345")
@@ -50,7 +54,25 @@ def init_db():
         created INTEGER NOT NULL,
         sent INTEGER NOT NULL DEFAULT 0
     );
+    CREATE TABLE IF NOT EXISTS web_groups (
+        chat_id INTEGER PRIMARY KEY,
+        title BLOB NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS web_members (
+        chat_id INTEGER NOT NULL,
+        user_id INTEGER NOT NULL,
+        member INTEGER NOT NULL DEFAULT 0,
+        checked INTEGER NOT NULL DEFAULT 0,
+        asked INTEGER NOT NULL,
+        PRIMARY KEY (chat_id, user_id)
+    );
     ''')
+    conn.close()
+    # Colonna aggiunta con i gruppi. In una transazione, perché bot e web app possono partire insieme
+    conn = _transaction()
+    if "chat_id" not in [column["name"] for column in conn.execute("PRAGMA table_info(web_requests)")]:
+        conn.execute("ALTER TABLE web_requests ADD COLUMN chat_id INTEGER")
+    conn.execute("COMMIT")
     conn.close()
 
 
@@ -192,7 +214,7 @@ def has_account(user_id):
 
 def delete_account(user_id):
     conn = _transaction()
-    for table in ("web_accounts", "web_links", "web_sessions", "web_requests"):
+    for table in ("web_accounts", "web_links", "web_sessions", "web_requests", "web_members"):
         conn.execute(f"DELETE FROM {table} WHERE user_id = ?", (user_id,))
     conn.execute("COMMIT")
     conn.close()
@@ -200,15 +222,16 @@ def delete_account(user_id):
 
 # La web app non ha il token di Telegram: lascia qui la richiesta e il bot invia la lista
 
-def request_list(user_id, name):
-    """Chiede al bot di inviare una lista. Restituisce False se l'ultima richiesta è troppo recente"""
+def request_list(user_id, chat_id, name):
+    """Chiede al bot di inviare una lista in una chat. Restituisce False se l'ultima richiesta è troppo recente"""
     now = int(time.time())
     conn = database.get_connection()
     curs = conn.execute('''
-        INSERT INTO web_requests (user_id, list, created) VALUES (?, ?, ?)
-        ON CONFLICT (user_id) DO UPDATE SET list = excluded.list, created = excluded.created, sent = 0
+        INSERT INTO web_requests (user_id, chat_id, list, created) VALUES (?, ?, ?, ?)
+        ON CONFLICT (user_id) DO UPDATE
+        SET chat_id = excluded.chat_id, list = excluded.list, created = excluded.created, sent = 0
         WHERE created <= ?
-    ''', (user_id, name, now, now - SEND_SECONDS))
+    ''', (user_id, chat_id, name, now, now - SEND_SECONDS))
     conn.commit()
     conn.close()
     return curs.rowcount > 0
@@ -217,7 +240,96 @@ def request_list(user_id, name):
 def take_requests():
     """Le richieste da servire, una volta sola. Quelle rimaste troppo a lungo in attesa si saltano"""
     conn = database.get_connection()
-    rows = conn.execute("UPDATE web_requests SET sent = 1 WHERE sent = 0 RETURNING user_id, list, created").fetchall()
+    rows = conn.execute("UPDATE web_requests SET sent = 1 WHERE sent = 0 "
+                        "RETURNING COALESCE(chat_id, user_id) AS chat_id, list, created").fetchall()
     conn.commit()
     conn.close()
-    return [(row["user_id"], row["list"]) for row in rows if row["created"] > time.time() - REQUEST_SECONDS]
+    return [(row["chat_id"], row["list"]) for row in rows if row["created"] > time.time() - REQUEST_SECONDS]
+
+
+# --- GRUPPI ---
+# Chi fa parte di un gruppo lo sa solo Telegram, e solo il bot può chiederlo. La web app segna la domanda in
+# web_members (asked) e il bot scrive la risposta (member, checked). Senza una risposta recente non si entra.
+
+def save_group(chat_id, title):
+    conn = database.get_connection()
+    conn.execute("INSERT INTO web_groups VALUES (?, ?) ON CONFLICT (chat_id) DO UPDATE SET title = excluded.title",
+                 (chat_id, crypto.encrypt(chat_id, title)))
+    conn.commit()
+    conn.close()
+
+
+def has_group(chat_id):
+    conn = database.get_connection()
+    row = conn.execute("SELECT 1 FROM web_groups WHERE chat_id = ?", (chat_id,)).fetchone()
+    conn.close()
+    return row is not None
+
+
+def delete_group(chat_id):
+    """Chiude l'accesso web a un gruppo. L'inventario resta"""
+    conn = _transaction()
+    for table in ("web_groups", "web_members"):
+        conn.execute(f"DELETE FROM {table} WHERE chat_id = ?", (chat_id,))
+    conn.execute("COMMIT")
+    conn.close()
+
+
+def move_group(old_id, new_id):
+    conn = _transaction()
+    row = conn.execute("SELECT title FROM web_groups WHERE chat_id = ?", (old_id,)).fetchone()
+    if row:
+        conn.execute("INSERT OR REPLACE INTO web_groups VALUES (?, ?)",
+                     (new_id, crypto.encrypt(new_id, crypto.decrypt(old_id, row["title"]))))
+        conn.execute("DELETE FROM web_groups WHERE chat_id = ?", (old_id,))
+        conn.execute("UPDATE OR REPLACE web_members SET chat_id = ? WHERE chat_id = ?", (new_id, old_id))
+    conn.execute("COMMIT")
+    conn.close()
+
+
+def user_groups(user_id):
+    """I gruppi che l'utente ha aperto e di cui fa parte: (chat_id, titolo)"""
+    conn = database.get_connection()
+    rows = conn.execute("SELECT chat_id, title FROM web_members JOIN web_groups USING (chat_id) "
+                        "WHERE user_id = ? AND member = 1", (user_id,)).fetchall()
+    conn.close()
+    return sorted(((row["chat_id"], crypto.decrypt(row["chat_id"], row["title"])) for row in rows),
+                  key=lambda group: group[1].casefold())
+
+
+def check_member(chat_id, user_id):
+    """True o False se si sa da poco, None se la risposta deve ancora arrivare dal bot"""
+    if not has_group(chat_id):
+        return False
+    now = int(time.time())
+    conn = database.get_connection()
+    row = conn.execute("SELECT member, checked FROM web_members WHERE chat_id = ? AND user_id = ?",
+                       (chat_id, user_id)).fetchone()
+    lasts = MEMBER_SECONDS if row and row["member"] else REFUSED_SECONDS
+    age = now - row["checked"] if row else lasts
+    if age >= lasts / 2:  # si chiede in anticipo, così chi sta usando la pagina non aspetta
+        conn.execute('''
+            INSERT INTO web_members (chat_id, user_id, asked) VALUES (?, ?, ?)
+            ON CONFLICT DO UPDATE SET asked = excluded.asked WHERE asked <= checked OR asked <= ?
+        ''', (chat_id, user_id, now, now - CHECK_SECONDS))
+        conn.commit()
+    conn.close()
+    return bool(row["member"]) if row and age < lasts else None
+
+
+def take_checks():
+    """Le verifiche che il bot deve ancora fare: (chat_id, user_id)"""
+    conn = database.get_connection()
+    rows = conn.execute("SELECT chat_id, user_id FROM web_members WHERE asked > checked AND asked > ?",
+                        (time.time() - CHECK_SECONDS,)).fetchall()
+    conn.close()
+    return [tuple(row) for row in rows]
+
+
+def set_member(chat_id, user_id, member):
+    """Risposta di Telegram. Chi non ha mai aperto il gruppo sul web non viene salvato"""
+    conn = database.get_connection()
+    conn.execute("UPDATE web_members SET member = ?, checked = ? WHERE chat_id = ? AND user_id = ?",
+                 (member, int(time.time()), chat_id, user_id))
+    conn.commit()
+    conn.close()

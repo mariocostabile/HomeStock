@@ -17,7 +17,9 @@
 body { margin: 0; background: var(--page); color: var(--text); font: 1.0625rem/1.45 system-ui, sans-serif; }
 main { max-width: 34rem; margin: 0 auto; padding: 1rem 1rem 3rem; }
 header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0 1rem; min-height: 3rem; }
-#back { flex-basis: 100%; padding: .5rem 0; color: var(--main); text-decoration: none; }
+#back { padding: .5rem 0; color: var(--main); text-decoration: none; }
+#where { flex: 1; min-width: 0; overflow: hidden; text-align: right; text-overflow: ellipsis; white-space: nowrap; }
+#back:not([hidden]) ~ h1 { flex-basis: 100%; }
 h1 { margin: .25rem 0 .75rem; font-size: 1.6rem; line-height: 1.2; overflow-wrap: anywhere; }
 h1:focus { outline: none; }
 h2 { margin: 1.5rem 0 .5rem; font-size: 1rem; color: var(--soft); overflow-wrap: anywhere; }
