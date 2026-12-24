@@ -912,6 +912,15 @@ class BotTest(unittest.IsolatedAsyncioTestCase):
         FakeTelegram.members = {1: "administrator"}  # 1 è anche l'ID del bot finto
         await self.write("/webapp", chat=self.GROUP)
 
+    async def test_start_says_whose_inventory_it_is(self):
+        await self.write("/start")
+        self.assertIn("Ciao", self.shown())
+        await self.write("/start", chat=Chat(-100, "supergroup", title="Casa & <b>Amici"))
+        self.assertIn("Inventario di <b>Casa &amp; &lt;b&gt;Amici</b>", self.shown())
+        self.assertNotIn("Ciao", self.shown())
+        await self.tap("main_menu", chat=self.GROUP)
+        self.assertIn("Inventario di <b>Coinquilini</b>", self.shown())
+
     async def test_webapp_in_a_group_needs_an_admin_bot(self):
         FakeTelegram.members = {1: "member"}
         await self.write("/webapp", chat=self.GROUP)
