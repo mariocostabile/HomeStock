@@ -23,7 +23,8 @@ h1:focus { outline: none; }
 h2 { margin: 1.5rem 0 .5rem; font-size: 1rem; color: var(--soft); overflow-wrap: anywhere; }
 :focus-visible { outline: 3px solid var(--main); outline-offset: 2px; }
 #message:empty { display: none; }
-#message { margin: 0 0 1rem; padding: .75rem 1rem; border: 1px solid var(--line); border-left: 4px solid var(--main);
+/* Resta in vista anche quando si tocca un bottone in fondo a un elenco lungo */
+#message { position: sticky; top: .5rem; z-index: 1; margin: 0 0 1rem; padding: .75rem 1rem; border: 1px solid var(--line); border-left: 4px solid var(--main);
   border-radius: .5rem; background: var(--card); }
 #message.error { border-left-color: var(--danger); }
 .soft { color: var(--soft); }
