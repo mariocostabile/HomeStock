@@ -7,6 +7,10 @@ from telegram.helpers import escape_markdown
 import constants
 
 
+SHOPPING_LIST_TITLE = "🚨 Lista della spesa"
+INVENTORY_TITLE = "📋 Inventario completo"
+
+
 # --- KEYBOARD GENERATORS ---
 
 def create_smart_grid(buttons, back_button_data=None, cols=None, arrows=None):
@@ -94,13 +98,19 @@ async def reject_long_name(message, back_button_data):
 
 # --- FORMATTING ---
 
-def create_send_buttons(message_text, print_data):
-    """Bottoni per inviare una lista. Quello di WhatsApp manca se il testo è troppo lungo per un link"""
-    buttons = [InlineKeyboardButton("📤 Invia in Chat", callback_data=print_data)]
+def whatsapp_message(message_text):
+    """Testo di una lista per WhatsApp e link che lo apre, None se è troppo lungo per un link"""
     # Su WhatsApp il grassetto ha un solo asterisco e i caratteri speciali non vanno protetti
-    plain = re.sub(r"\\([_*`\[])", r"\1", message_text.replace("**", "*"))
-    url = f"https://wa.me/?text={quote(plain.strip())}"
-    if len(url) <= constants.WHATSAPP_URL_LENGTH:
+    text = re.sub(r"\\([_*`\[])", r"\1", message_text.replace("**", "*")).strip()
+    url = f"https://wa.me/?text={quote(text)}"
+    return text, url if len(url) <= constants.WHATSAPP_URL_LENGTH else None
+
+
+def create_send_buttons(message_text, print_data):
+    """Bottoni per inviare una lista"""
+    buttons = [InlineKeyboardButton("📤 Invia in Chat", callback_data=print_data)]
+    _, url = whatsapp_message(message_text)
+    if url:
         buttons.append(InlineKeyboardButton("💬 Invia su WhatsApp", url=url))
     return buttons
 
@@ -125,12 +135,13 @@ def split_pages(text):
             for n, page in enumerate(pages, 1)]
 
 
-def format_inventory_message(products, title="📋 Elenco Prodotti", shopping_list_mode=False):
+def format_inventory_message(products, shopping_list_mode=False):
     """
     Formatta la lista dei prodotti.
     shopping_list_mode=True: Separa 'Da Comprare' (Rosso) da 'Opzionali' (Giallo).
     shopping_list_mode=False: Mostra tutto raggruppato per categoria con icone R/G/V.
     """
+    title = SHOPPING_LIST_TITLE if shopping_list_mode else INVENTORY_TITLE
     if not products:
         if shopping_list_mode:
             return f"{title}\n\n🎉 **Ottimo! Hai tutto quello che ti serve.**\nLa dispensa è piena."

@@ -1,12 +1,72 @@
-:root { color-scheme: light dark; font-family: system-ui, sans-serif; line-height: 1.5; }
-body { margin: 0; }
-main { max-width: 22rem; margin: 0 auto; padding: 2rem 1rem; }
-label { display: block; margin: 1rem 0; }
-input, button { box-sizing: border-box; width: 100%; min-height: 2.75rem; padding: .5rem .75rem; font: inherit; }
-button { cursor: pointer; }
-#message { font-weight: bold; }
+/* Colori */
+:root {
+  color-scheme: light dark;
+  --page: #f4f5f1; --card: #ffffff; --line: #d9ddd3; --text: #1c211b; --soft: #5b6358;
+  --main: #1f6b45; --on-main: #ffffff; --danger: #b3261e; --ok: #15803d;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --page: #141713; --card: #1f231e; --line: #394037; --text: #eceee9; --soft: #a5ada1;
+    --main: #7fd1a3; --on-main: #0d2016; --danger: #ff8a80; --ok: #4ade80;
+  }
+}
+
+/* Base */
+[hidden] { display: none !important; }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--page); color: var(--text); font: 1.0625rem/1.45 system-ui, sans-serif; }
+main { max-width: 34rem; margin: 0 auto; padding: 1rem 1rem 3rem; }
+header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0 1rem; min-height: 3rem; }
+#back { flex-basis: 100%; padding: .5rem 0; color: var(--main); text-decoration: none; }
+h1 { margin: .25rem 0 .75rem; font-size: 1.6rem; line-height: 1.2; overflow-wrap: anywhere; }
+h1:focus { outline: none; }
+h2 { margin: 1.5rem 0 .5rem; font-size: 1rem; color: var(--soft); overflow-wrap: anywhere; }
+:focus-visible { outline: 3px solid var(--main); outline-offset: 2px; }
+#message:empty { display: none; }
+#message { margin: 0 0 1rem; padding: .75rem 1rem; border: 1px solid var(--line); border-left: 4px solid var(--main);
+  border-radius: .5rem; background: var(--card); }
+#message.error { border-left-color: var(--danger); }
+.soft { color: var(--soft); }
+
+/* Campi e bottoni */
+label { display: block; margin: 0 0 1rem; }
+input, select, button, .button { display: block; width: 100%; min-height: 3rem; padding: .6rem .9rem; font: inherit;
+  color: inherit; border: 1px solid var(--line); border-radius: .6rem; background: var(--card); }
+input, select { margin-top: .25rem; border-color: var(--soft); }
+button, .button { margin: 0 0 .6rem; text-align: center; text-decoration: none; cursor: pointer; }
+button:disabled { opacity: .55; cursor: default; }
+.main { border-color: var(--main); background: var(--main); color: var(--on-main); font-weight: 600; }
+.danger { color: var(--danger); }
+.quiet { width: auto; min-height: 2.75rem; margin: 0; border-color: transparent; background: none; color: var(--main); }
+
+/* Regole della password */
 #rules { list-style: none; padding: 0; }
 #rules li::before { content: "○ "; }
-#rules .ok { color: #15803d; }
+#rules .ok { color: var(--ok); }
 #rules .ok::before { content: "✓ "; }
-@media (prefers-color-scheme: dark) { #rules .ok { color: #4ade80; } }
+
+/* Menu principale */
+.tiles { display: grid; grid-template-columns: 1fr 1fr; gap: .75rem; }
+.tile { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: .5rem; min-height: 9rem;
+  padding: 1rem; border: 1px solid var(--line); border-radius: 1rem; background: var(--card); color: inherit;
+  text-align: center; text-decoration: none; font-weight: 600; }
+.tile span { font-size: 2.25rem; line-height: 1; }
+
+/* Elenchi */
+.list { list-style: none; margin: 0 0 1rem; padding: 0; border: 1px solid var(--line); border-radius: .75rem;
+  background: var(--card); overflow: hidden; }
+.list li + li { border-top: 1px solid var(--line); }
+.list a { display: flex; align-items: center; gap: .6rem; min-height: 3.25rem; padding: .5rem .9rem; color: inherit;
+  text-decoration: none; }
+.list a:focus-visible { outline-offset: -3px; }
+.list .name { flex: 1; overflow-wrap: anywhere; }
+.list .value { color: var(--soft); white-space: nowrap; }
+
+/* Quantità e minimo */
+.stepper { margin: 0 0 1rem; padding: .75rem .9rem; border: 1px solid var(--line); border-radius: .75rem; background: var(--card); }
+.stepper div { display: grid; grid-template-columns: 3.5rem 1fr 3.5rem; gap: .6rem; margin-top: .4rem; }
+.stepper button, .stepper input { margin: 0; min-height: 3.25rem; font-size: 1.35rem; text-align: center; }
+
+@media (hover: hover) {
+  .tile:hover, .button:hover:not(.main), button:hover:not(.main, .quiet, :disabled), .list a:hover { border-color: var(--main); background: var(--page); }
+}

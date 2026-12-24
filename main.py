@@ -1,3 +1,4 @@
+import asyncio
 import os
 import logging
 from telegram import Update
@@ -34,6 +35,16 @@ async def global_error_handler(update: object, context: ContextTypes.DEFAULT_TYP
     logger.error(f"⚠️ Eccezione rilevata: {context.error}", exc_info=traceback)
 
 
+async def start_web_requests(app):
+    if config.WEB_URL:
+        app.bot_data['web_requests'] = asyncio.create_task(products.send_requested_lists(app.bot))
+
+
+async def stop_web_requests(app):
+    if config.WEB_URL:
+        app.bot_data['web_requests'].cancel()
+
+
 if __name__ == '__main__':
     if not config.TOKEN:
         raise ValueError("ERRORE: Nessun Token trovato! Controlla il file .env")
@@ -57,6 +68,8 @@ if __name__ == '__main__':
         ApplicationBuilder()
         .token(config.TOKEN)
         .request(trequest)
+        .post_init(start_web_requests)
+        .post_stop(stop_web_requests)
         .build()
     )
 

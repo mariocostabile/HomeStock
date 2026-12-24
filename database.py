@@ -9,12 +9,15 @@ import sqlite3
 
 from cryptography.exceptions import InvalidTag
 
+import constants
 import crypto
 
 DB_NAME = "homestock.db"
 
-class DuplicateName(Exception):
-    """Nella stessa categoria c'è già un prodotto con questo nome"""
+DUPLICATE_PRODUCT = "In questa categoria c'è già un prodotto con questo nome."
+
+class Refused(Exception):
+    """Modifica rifiutata. Il testo è il motivo da mostrare all'utente"""
 
 def get_connection():
     conn = sqlite3.connect(DB_NAME)
@@ -39,11 +42,16 @@ def find_name(rows, name):
     return next((row for row in rows if key(row["nome"]) == key(name)), None)
 
 def check_product_name(conn, owner_id, category_id, name, product_id=None):
-    """DuplicateName se un prodotto diverso da product_id ha già questo nome nella categoria"""
+    """Refused se un prodotto diverso da product_id ha già questo nome nella categoria"""
     if find_name(read_rows(conn.execute(
             "SELECT * FROM prodotti WHERE owner_id = ? AND categoria_id IS ? AND id IS NOT ?",
             (owner_id, category_id, product_id))), name):
-        raise DuplicateName(name)
+        raise Refused(DUPLICATE_PRODUCT)
+
+def check_limit(conn, table, owner_id, limit):
+    """Refused se l'inventario è pieno"""
+    if conn.execute(f"SELECT COUNT(*) FROM {table} WHERE owner_id = ?", (owner_id,)).fetchone()[0] >= limit:
+        raise Refused(f"Questo inventario ha raggiunto il massimo di {limit} {table}.")
 
 def by_category_and_name(product):
     """Prima i prodotti senza categoria. L'ordine non può farlo SQL, che vede solo nomi cifrati"""
@@ -146,6 +154,7 @@ def add_category(owner_id, nome_categoria):
         conn.execute("BEGIN IMMEDIATE")  # tra il controllo e la scrittura nessun altro può aggiungere lo stesso nome
         if find_name(read_rows(conn.execute("SELECT * FROM categorie WHERE owner_id = ?", (owner_id,))), nome_categoria):
             return False
+        check_limit(conn, "categorie", owner_id, constants.MAX_CATEGORIES)
         conn.execute("INSERT INTO categorie (owner_id, nome) VALUES (?, ?)",
                      (owner_id, crypto.encrypt(owner_id, nome_categoria)))
         conn.commit()
@@ -209,11 +218,12 @@ def delete_category(owner_id, cat_id):
 # ==========================
 
 def add_product(owner_id, categoria_id, nome, quantita, soglia):
-    """Restituisce False se la categoria non esiste in questo inventario. DuplicateName se il nome c'è già"""
+    """Restituisce False se la categoria non esiste in questo inventario. Refused se il nome c'è già"""
     conn = get_connection()
     try:
         conn.execute("BEGIN IMMEDIATE")
         check_product_name(conn, owner_id, categoria_id, nome)
+        check_limit(conn, "prodotti", owner_id, constants.MAX_PRODUCTS)
         curs = conn.execute('''
             INSERT INTO prodotti (owner_id, categoria_id, nome, quantita, soglia_minima)
             SELECT owner_id, id, ?, ?, ? FROM categorie WHERE id = ? AND owner_id = ?
@@ -278,18 +288,31 @@ def get_product_by_id(owner_id, product_id):
 
 def update_product_quantity(owner_id, product_id, new_quantity):
     conn = get_connection()
-    conn.execute("UPDATE prodotti SET quantita = ? WHERE id = ? AND owner_id = ?", (new_quantity, product_id, owner_id))
+    curs = conn.execute("UPDATE prodotti SET quantita = ? WHERE id = ? AND owner_id = ?",
+                        (new_quantity, product_id, owner_id))
     conn.commit()
     conn.close()
+    return curs.rowcount > 0
 
 def update_product_threshold(owner_id, product_id, new_threshold):
     conn = get_connection()
-    conn.execute("UPDATE prodotti SET soglia_minima = ? WHERE id = ? AND owner_id = ?", (new_threshold, product_id, owner_id))
+    curs = conn.execute("UPDATE prodotti SET soglia_minima = ? WHERE id = ? AND owner_id = ?",
+                        (new_threshold, product_id, owner_id))
     conn.commit()
     conn.close()
+    return curs.rowcount > 0
+
+def step_product(owner_id, product_id, column, step):
+    """Aggiunge step a 'quantita' o 'soglia_minima'. In un colpo solo, così bot e web app non si sovrascrivono"""
+    conn = get_connection()
+    curs = conn.execute(f"UPDATE prodotti SET {column} = MIN(MAX({column} + ?, 0), ?) WHERE id = ? AND owner_id = ?",
+                        (step, constants.MAX_QUANTITY, product_id, owner_id))
+    conn.commit()
+    conn.close()
+    return curs.rowcount > 0
 
 def rename_product(owner_id, product_id, new_name):
-    """Restituisce False se il prodotto non esiste in questo inventario. DuplicateName se il nome c'è già"""
+    """Restituisce False se il prodotto non esiste in questo inventario. Refused se il nome c'è già"""
     conn = get_connection()
     try:
         conn.execute("BEGIN IMMEDIATE")
@@ -306,7 +329,7 @@ def rename_product(owner_id, product_id, new_name):
 
 def update_product_category(owner_id, product_id, new_category_id):
     """Restituisce False se il prodotto o la categoria non esistono in questo inventario.
-    DuplicateName se la nuova categoria ha già un prodotto con lo stesso nome"""
+    Refused se la nuova categoria ha già un prodotto con lo stesso nome"""
     conn = get_connection()
     try:
         conn.execute("BEGIN IMMEDIATE")

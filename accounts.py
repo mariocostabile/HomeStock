@@ -15,6 +15,8 @@ LINK_SECONDS = 10 * 60
 SESSION_SECONDS = 30 * 24 * 60 * 60
 MAX_FAILURES = 5
 LOCK_SECONDS = 15 * 60
+SEND_SECONDS = 10  # attesa tra due liste inviate su Telegram
+REQUEST_SECONDS = 5 * 60
 MIN_PASSWORD_LENGTH = 12
 MAX_PASSWORD_LENGTH = 200
 OBVIOUS = ("password", "homestock", "telegram", "qwerty", "12345")
@@ -41,6 +43,12 @@ def init_db():
         token BLOB PRIMARY KEY,
         user_id INTEGER NOT NULL,
         expires INTEGER NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS web_requests (
+        user_id INTEGER PRIMARY KEY,
+        list TEXT NOT NULL,
+        created INTEGER NOT NULL,
+        sent INTEGER NOT NULL DEFAULT 0
     );
     ''')
     conn.close()
@@ -184,7 +192,32 @@ def has_account(user_id):
 
 def delete_account(user_id):
     conn = _transaction()
-    for table in ("web_accounts", "web_links", "web_sessions"):
+    for table in ("web_accounts", "web_links", "web_sessions", "web_requests"):
         conn.execute(f"DELETE FROM {table} WHERE user_id = ?", (user_id,))
     conn.execute("COMMIT")
     conn.close()
+
+
+# La web app non ha il token di Telegram: lascia qui la richiesta e il bot invia la lista
+
+def request_list(user_id, name):
+    """Chiede al bot di inviare una lista. Restituisce False se l'ultima richiesta è troppo recente"""
+    now = int(time.time())
+    conn = database.get_connection()
+    curs = conn.execute('''
+        INSERT INTO web_requests (user_id, list, created) VALUES (?, ?, ?)
+        ON CONFLICT (user_id) DO UPDATE SET list = excluded.list, created = excluded.created, sent = 0
+        WHERE created <= ?
+    ''', (user_id, name, now, now - SEND_SECONDS))
+    conn.commit()
+    conn.close()
+    return curs.rowcount > 0
+
+
+def take_requests():
+    """Le richieste da servire, una volta sola. Quelle rimaste troppo a lungo in attesa si saltano"""
+    conn = database.get_connection()
+    rows = conn.execute("UPDATE web_requests SET sent = 1 WHERE sent = 0 RETURNING user_id, list, created").fetchall()
+    conn.commit()
+    conn.close()
+    return [(row["user_id"], row["list"]) for row in rows if row["created"] > time.time() - REQUEST_SECONDS]
