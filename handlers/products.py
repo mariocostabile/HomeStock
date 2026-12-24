@@ -211,13 +211,17 @@ async def step_5_save_final(update: Update, context: ContextTypes.DEFAULT_TYPE):
     qty = context.user_data['temp_qty']
 
     # Salvataggio nel DB
-    database.add_product(
+    added = database.add_product(
         owner_id,
         context.user_data['temp_cat_id'],
         context.user_data['temp_nome'],
         qty,
         input_soglia
     )
+    if not added:
+        await update.message.reply_text("⚠️ Categoria non trovata, prodotto non aggiunto.",
+                                        reply_markup=utils.get_main_menu_keyboard())
+        return ConversationHandler.END
 
     # --- Visualizzazione Pulita (No decimali se intero) ---
     real_qty = int(qty) if qty.is_integer() else qty
@@ -242,7 +246,7 @@ async def list_products_for_category(query, context, cat_id):
         products = database.get_orphaned_products(owner_id)
         title = "⚠️ Prodotti Senza Categoria"
     else:
-        products = database.get_products_by_category(cat_id)
+        products = database.get_products_by_category(owner_id, cat_id)
         title = "📦 Scegli il prodotto:"
 
     buttons = []
@@ -283,7 +287,7 @@ def build_control_panel(prod):
 
     cat_name = "⚠️ Nessuna"
     if prod['categoria_id']:
-        cat_info = database.get_category_by_id(prod['categoria_id'])
+        cat_info = database.get_category_by_id(prod['owner_id'], prod['categoria_id'])
         if cat_info: cat_name = cat_info['nome']
 
     # --- LOGICA STATI NEL PANNELLO ---
@@ -325,6 +329,7 @@ async def show_control_panel(query, prod):
 
 
 async def save_typed_quantity(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    owner_id = update.effective_chat.id
     prod_id = context.user_data['qty_prod_id']
     try:
         new_val = utils.parse_quantity(update.message.text)
@@ -335,8 +340,8 @@ async def save_typed_quantity(update: Update, context: ContextTypes.DEFAULT_TYPE
             reply_markup=InlineKeyboardMarkup(keyboard), parse_mode='Markdown')
         return constants.INSERIMENTO_QUANTITA
 
-    database.update_product_quantity(prod_id, new_val)
-    prod = database.get_product_by_id(prod_id)
+    database.update_product_quantity(owner_id, prod_id, new_val)
+    prod = database.get_product_by_id(owner_id, prod_id)
     if not prod:
         await update.message.reply_text("⚠️ Prodotto non trovato.", reply_markup=utils.get_main_menu_keyboard())
         return ConversationHandler.END
@@ -377,6 +382,7 @@ async def start_modify_flow(update: Update, context: ContextTypes.DEFAULT_TYPE):
 async def manage_product_selection(update: Update, context: ContextTypes.DEFAULT_TYPE):
     query = update.callback_query
     data = query.data
+    owner_id = update.effective_chat.id
 
     if data.startswith("mod_cat_"):
         cat_id = data.split("_")[2]
@@ -386,7 +392,10 @@ async def manage_product_selection(update: Update, context: ContextTypes.DEFAULT
 
     if data.startswith("mod_prod_"):
         prod_id = data.split("_")[2]
-        prod = database.get_product_by_id(prod_id)
+        prod = database.get_product_by_id(owner_id, prod_id)
+        if not prod:
+            await query.answer("Errore: Prodotto non trovato.", show_alert=True)
+            return constants.MODIFICA_PRODOTTO
         if prod['categoria_id'] is None:
             context.user_data['current_mod_cat_id'] = 'orphan'
         else:
@@ -399,7 +408,7 @@ async def manage_product_selection(update: Update, context: ContextTypes.DEFAULT
         action_type = parts[1]
 
         if action_type == "del":
-            prod = database.get_product_by_id(parts[2])
+            prod = database.get_product_by_id(owner_id, parts[2])
             if not prod:
                 await query.answer("Errore: Prodotto non trovato.", show_alert=True)
                 return constants.MODIFICA_PRODOTTO
@@ -412,14 +421,14 @@ async def manage_product_selection(update: Update, context: ContextTypes.DEFAULT
 
         if action_type == "delok":
             prod_id = parts[2]
-            database.delete_product(prod_id)
-            await query.answer("🗑️ Prodotto eliminato!")
+            deleted = database.delete_product(owner_id, prod_id)
+            await query.answer("🗑️ Prodotto eliminato!" if deleted else "Errore: Prodotto non trovato.")
             cat_id = context.user_data.get('current_mod_cat_id')
             await list_products_for_category(query, context, cat_id)
             return constants.MODIFICA_PRODOTTO
 
         if action_type == "qty":
-            prod = database.get_product_by_id(parts[2])
+            prod = database.get_product_by_id(owner_id, parts[2])
             if not prod:
                 await query.answer("Errore: Prodotto non trovato.", show_alert=True)
                 return constants.MODIFICA_PRODOTTO
@@ -439,15 +448,17 @@ async def manage_product_selection(update: Update, context: ContextTypes.DEFAULT
         if action_type == "move" and parts[2] == "do":
             prod_id = parts[3]
             new_cat_id = parts[4]
-            database.update_product_category(prod_id, new_cat_id)
+            if not database.update_product_category(owner_id, prod_id, new_cat_id):
+                await query.answer("Errore: Prodotto o categoria non trovati.", show_alert=True)
+                return constants.MODIFICA_PRODOTTO
             await query.answer("✅ Prodotto spostato!")
-            prod = database.get_product_by_id(prod_id)
+            prod = database.get_product_by_id(owner_id, prod_id)
             context.user_data['current_mod_cat_id'] = new_cat_id
             await show_control_panel(query, prod)
             return constants.MODIFICA_PRODOTTO
 
         target, action, prod_id = parts[1], parts[2], parts[3]
-        prod = database.get_product_by_id(prod_id)
+        prod = database.get_product_by_id(owner_id, prod_id)
         if not prod:
             await query.answer("Errore: Prodotto non trovato.", show_alert=True)
             return constants.MODIFICA_PRODOTTO
@@ -455,15 +466,15 @@ async def manage_product_selection(update: Update, context: ContextTypes.DEFAULT
         if target == "stock":
             new_val = prod['quantita'] + 1 if action == "plus" else prod['quantita'] - 1
             if new_val < 0: new_val = 0
-            database.update_product_quantity(prod_id, new_val)
+            database.update_product_quantity(owner_id, prod_id, new_val)
             await query.answer(f"Stock: {new_val}")
         elif target == "thr":
             new_val = prod['soglia_minima'] + 1 if action == "plus" else prod['soglia_minima'] - 1
             if new_val < 0: new_val = 0
-            database.update_product_threshold(prod_id, new_val)
+            database.update_product_threshold(owner_id, prod_id, new_val)
             await query.answer(f"Soglia: {new_val}")
 
-        updated_prod = database.get_product_by_id(prod_id)
+        updated_prod = database.get_product_by_id(owner_id, prod_id)
         await show_control_panel(query, updated_prod)
         return constants.MODIFICA_PRODOTTO
 
