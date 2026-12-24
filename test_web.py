@@ -18,7 +18,7 @@ import database
 import web
 
 ORIGIN = "https://bots.example.ts.net"
-PASSWORD = "una password lunga"
+PASSWORD = "Frigo-pieno-26"
 
 
 class WebTest(unittest.TestCase):
@@ -83,9 +83,15 @@ class WebTest(unittest.TestCase):
 
     def test_rejected_password_does_not_consume_the_link(self):
         token = accounts.create_link(7)
-        for password in ("corta", "1234567890", "x" * 201):
-            response = self.browser().post("/api/password", json={"token": token, "password": password})
-            self.assertEqual(response.status_code, 400)
+        for password, reason in (("Frigo-26", "12 caratteri"), ("Aa1-" * 60, "al massimo"),
+                                 ("frigo-pieno-26", "una maiuscola."), ("FRIGO-PIENO-26", "una minuscola."),
+                                 ("Frigo-pieno-si", "un numero."), ("Frigopieno2026", "un segno"),
+                                 ("123456789012", "una maiuscola, una minuscola, un segno"),
+                                 ("Password123!", "facile"), ("HomeStock-2026", "facile")):
+            with self.subTest(password=password):
+                response = self.browser().post("/api/password", json={"token": token, "password": password})
+                self.assertEqual(response.status_code, 400)
+                self.assertIn(reason, response.json()["error"])
         self.assertEqual(accounts.set_password(token, PASSWORD), 7)
 
     def test_wrong_password_and_unknown_id_look_the_same(self):
@@ -125,11 +131,11 @@ class WebTest(unittest.TestCase):
         browser, other = self.register(), self.register(user_id=8)
         for _ in range(accounts.MAX_FAILURES):
             self.login(password="sbagliata!!")
-        self.register(password="password nuova")
+        self.register(password="Dispensa-vuota-7")
         self.assertIsNone(self.user(browser))
         self.assertEqual(self.user(other), 8)
         self.assertEqual(self.login().status_code, 401)
-        self.assertEqual(self.login(password="password nuova").status_code, 200)
+        self.assertEqual(self.login(password="Dispensa-vuota-7").status_code, 200)
 
     def test_session_expires(self):
         browser = self.register()

@@ -27,9 +27,11 @@
       <label>ID Telegram
         <input name="id" autocomplete="username" readonly>
       </label>
-      <label>Password, almeno 10 caratteri
-        <input name="password" type="password" autocomplete="new-password" minlength="10" maxlength="200" required>
+      <label>Password
+        <input name="password" type="password" autocomplete="new-password" minlength="12" maxlength="200"
+               aria-describedby="rules" required>
       </label>
+      <p id="rules">Almeno 12 caratteri, con una maiuscola, una minuscola, un numero e un segno.</p>
       <label>Ripeti la password
         <input name="repeat" type="password" autocomplete="new-password" required>
       </label>
