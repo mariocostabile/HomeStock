@@ -136,6 +136,10 @@ if __name__ == '__main__':
             constants.INSERIMENTO_QUANTITA: [
                 MessageHandler(filters.TEXT & ~filters.COMMAND, products.save_typed_quantity),
                 CallbackQueryHandler(products.manage_product_selection, pattern='^mod_prod_')
+            ],
+            constants.RINOMINA_PRODOTTO: [
+                MessageHandler(filters.TEXT & ~filters.COMMAND, products.save_renamed_product),
+                CallbackQueryHandler(products.manage_product_selection, pattern='^mod_prod_')
             ]
         },
         fallbacks=[*menu_handlers, CallbackQueryHandler(common.cancel, pattern='^cancel_flow$')],

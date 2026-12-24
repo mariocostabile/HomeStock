@@ -1,4 +1,5 @@
-import math
+import re
+from urllib.parse import quote
 
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup
 from telegram.helpers import escape_markdown
@@ -65,7 +66,7 @@ def get_main_menu_keyboard():
     buttons = [
         InlineKeyboardButton("🛒 Gestisci Prodotti", callback_data='menu_prodotti'),
         InlineKeyboardButton("📂 Gestisci Categorie", callback_data='menu_categorie'),
-        InlineKeyboardButton("🚨 Genera Lista Spesa", callback_data='show_shopping_list'),
+        InlineKeyboardButton("🚨 Lista della Spesa", callback_data='show_shopping_list'),
         InlineKeyboardButton("📋 Inventario Completo", callback_data='show_full_inventory')
     ]
     # Smart grid automatica
@@ -75,9 +76,9 @@ def get_main_menu_keyboard():
 # --- INPUT ---
 
 def parse_quantity(text):
-    """Converte in numero ciò che scrive l'utente. ValueError se non è un numero intero da 0 in su."""
+    """Converte in numero ciò che scrive l'utente. ValueError se non è un numero intero da 0 al massimo."""
     value = float(text)
-    if not text.strip().isdecimal() or not math.isfinite(value):
+    if not text.strip().isdecimal() or value > constants.MAX_QUANTITY:
         raise ValueError(f"quantità non valida: {text}")
     return value
 
@@ -92,6 +93,17 @@ async def reject_long_name(message, back_button_data):
 
 
 # --- FORMATTING ---
+
+def create_send_buttons(message_text, print_data):
+    """Bottoni per inviare una lista. Quello di WhatsApp manca se il testo è troppo lungo per un link"""
+    buttons = [InlineKeyboardButton("📤 Invia in Chat", callback_data=print_data)]
+    # Su WhatsApp il grassetto ha un solo asterisco e i caratteri speciali non vanno protetti
+    plain = re.sub(r"\\([_*`\[])", r"\1", message_text.replace("**", "*"))
+    url = f"https://wa.me/?text={quote(plain.strip())}"
+    if len(url) <= constants.WHATSAPP_URL_LENGTH:
+        buttons.append(InlineKeyboardButton("💬 Invia su WhatsApp", url=url))
+    return buttons
+
 
 def split_pages(text):
     """Divide un elenco in pagine che Telegram accetta. Ogni pagina ripete il titolo e l'intestazione interrotta."""
@@ -151,8 +163,8 @@ def format_inventory_message(products, title="📋 Elenco Prodotti", shopping_li
                 for item in items:
                     # Rimuove .0 se è intero
                     qty_str = f"{int(item['quantita'])}" if item['quantita'].is_integer() else f"{item['quantita']}"
-                    # FORMATO: "🔴 Nome: Quantità"
-                    text += f"🔴 **{escape_markdown(item['nome'])}**: {qty_str}\n"
+                    # FORMATO: "🔴 Nome: Quantità (Min: Minimo)"
+                    text += f"🔴 **{escape_markdown(item['nome'])}**: {qty_str} (Min: {item['soglia_minima']:g})\n"
 
         # 2. Sezione OPZIONALI (Gialli)
         if yellow_list:
@@ -167,8 +179,8 @@ def format_inventory_message(products, title="📋 Elenco Prodotti", shopping_li
                 for item in items:
                     # Rimuove .0 se è intero
                     qty_str = f"{int(item['quantita'])}" if item['quantita'].is_integer() else f"{item['quantita']}"
-                    # FORMATO: "🟡 Nome: Quantità"
-                    text += f"🟡 **{escape_markdown(item['nome'])}**: {qty_str}\n"
+                    # FORMATO: "🟡 Nome: Quantità (Min: Minimo)"
+                    text += f"🟡 **{escape_markdown(item['nome'])}**: {qty_str} (Min: {item['soglia_minima']:g})\n"
 
         return text
 
