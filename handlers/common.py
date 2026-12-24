@@ -16,8 +16,7 @@ La lista della spesa si prepara da sola con i prodotti 🟡 e 🔴.
 
 👥 In un gruppo l'inventario è di tutti i membri.
 
-/start apre il menu
-/cancel annulla l'operazione in corso"""
+/start apre il menu"""
 
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):

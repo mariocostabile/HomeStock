@@ -37,6 +37,12 @@ async def menu_categorie(update: Update, context: ContextTypes.DEFAULT_TYPE):
 async def ask_category_name(update: Update, context: ContextTypes.DEFAULT_TYPE):
     query = update.callback_query
     await query.answer()
+    if len(database.get_categories(update.effective_chat.id)) >= constants.MAX_CATEGORIES:
+        await query.edit_message_text(
+            f"⚠️ Questo inventario ha raggiunto il massimo di {constants.MAX_CATEGORIES} categorie.\n"
+            "Eliminane qualcuna per aggiungerne altre.", reply_markup=utils.get_main_menu_keyboard())
+        return ConversationHandler.END
+
     keyboard = [[InlineKeyboardButton("🔙 Indietro", callback_data='back_to_cat_menu')]]
     await query.edit_message_text("✍️ **Scrivi il nome della categoria:**", reply_markup=InlineKeyboardMarkup(keyboard),
                                   parse_mode='Markdown')
@@ -44,6 +50,8 @@ async def ask_category_name(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 
 async def save_category(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if await utils.reject_long_name(update.message, back_button_data='back_to_cat_menu'):
+        return constants.INSERIMENTO_NOME_CATEGORIA
     nome = update.message.text
     # MODIFICA: Usiamo la CHAT come proprietario
     owner_id = update.effective_chat.id
@@ -186,6 +194,8 @@ async def handle_category_actions(update: Update, context: ContextTypes.DEFAULT_
 
 
 async def save_renamed_category(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if await utils.reject_long_name(update.message, back_button_data='back_to_cat_panel'):
+        return constants.RINOMINA_CATEGORIA
     new_name = update.message.text
     cat_id = context.user_data['edit_cat_id']
 

@@ -3,6 +3,8 @@ import math
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup
 from telegram.helpers import escape_markdown
 
+import constants
+
 
 # --- KEYBOARD GENERATORS ---
 
@@ -65,6 +67,15 @@ def parse_quantity(text):
     if not text.strip().isdecimal() or not math.isfinite(value):
         raise ValueError(f"quantità non valida: {text}")
     return value
+
+
+async def reject_long_name(message, back_button_data):
+    """Se il nome è troppo lungo lo dice all'utente e restituisce True"""
+    if len(message.text) <= constants.MAX_NAME_LENGTH:
+        return False
+    await message.reply_text(f"⚠️ Nome troppo lungo: massimo {constants.MAX_NAME_LENGTH} lettere. Scrivine uno più corto:",
+                             reply_markup=create_smart_grid([], back_button_data=back_button_data))
+    return True
 
 
 # --- FORMATTING ---

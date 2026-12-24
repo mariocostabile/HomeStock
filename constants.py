@@ -5,3 +5,8 @@ INSERIMENTO_NOME_CATEGORIA, SCELTA_DOPO_CATEGORIA, MODIFICA_CATEGORIA, AZIONI_CA
 # --- STATI PRODOTTI ---
 # Partiamo da 10 per non accavallarci con le categorie
 SCELTA_CATEGORIA_PRODOTTO, NOME_PRODOTTO, QUANTITA_PRODOTTO, SOGLIA_PRODOTTO, FINE_PRODOTTO, MODIFICA_PRODOTTO, INSERIMENTO_QUANTITA = range(10, 17)
+
+# --- LIMITI (il bot è aperto a tutti) ---
+MAX_NAME_LENGTH = 50
+MAX_CATEGORIES = 50  # per chat: Telegram accetta al massimo 100 bottoni per schermata
+MAX_PRODUCTS = 500  # per chat
