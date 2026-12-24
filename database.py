@@ -2,8 +2,14 @@
 
 Gli ID di prodotti e categorie arrivano dai bottoni e un client modificato può falsificarli:
 ogni query deve quindi filtrare anche per owner_id.
+
+I nomi sono cifrati: si leggono con read_rows e si scrivono con crypto.encrypt.
 """
 import sqlite3
+
+from cryptography.exceptions import InvalidTag
+
+import crypto
 
 DB_NAME = "homestock.db"
 
@@ -11,6 +17,43 @@ def get_connection():
     conn = sqlite3.connect(DB_NAME)
     conn.row_factory = sqlite3.Row
     return conn
+
+def read_rows(cursor):
+    """Restituisce le righe come dizionari, con i nomi decifrati"""
+    rows = []
+    for row in cursor:
+        row = dict(row)
+        for column in ("nome", "nome_categoria"):
+            if row.get(column) is not None:
+                row[column] = crypto.decrypt(row["owner_id"], row[column])
+        rows.append(row)
+    return rows
+
+def by_category_and_name(product):
+    """Prima i prodotti senza categoria. L'ordine non può farlo SQL, che vede solo nomi cifrati"""
+    category = product["nome_categoria"]
+    return category is not None, category or "", product["nome"]
+
+def encrypt_old_names(conn):
+    """Cifra i nomi rimasti in chiaro dalle versioni precedenti, dopo aver controllato la chiave"""
+    tables = ("categorie", "prodotti")
+    for table in tables:
+        try:
+            read_rows(conn.execute(f"SELECT owner_id, nome FROM {table} WHERE typeof(nome) = 'blob' LIMIT 1"))
+        except InvalidTag:
+            raise ValueError("ERRORE: HOMESTOCK_KEY non è la chiave con cui è stato cifrato il database") from None
+
+    # user_version resta 0 finché il file non è stato ripulito, anche se il bot si ferma a metà
+    clean = conn.execute("PRAGMA user_version").fetchone()[0] == 1
+    for table in tables:
+        for row in conn.execute(f"SELECT id, owner_id, nome FROM {table} WHERE typeof(nome) = 'text'").fetchall():
+            conn.execute(f"UPDATE {table} SET nome = ? WHERE id = ?",
+                         (crypto.encrypt(row["owner_id"], row["nome"]), row["id"]))
+            clean = False
+    conn.commit()
+    if not clean:
+        conn.execute("VACUUM")  # toglie dal file anche i vecchi nomi già cancellati
+        conn.execute("PRAGMA user_version = 1")
 
 def init_db():
     conn = get_connection()
@@ -41,7 +84,10 @@ def init_db():
     )
     ''')
     conn.commit()
-    conn.close()
+    try:
+        encrypt_old_names(conn)
+    finally:
+        conn.close()
 
 # ==========================
 # SEZIONE CATEGORIE
@@ -50,7 +96,8 @@ def init_db():
 def add_category(owner_id, nome_categoria):
     conn = get_connection()
     try:
-        conn.execute("INSERT INTO categorie (owner_id, nome) VALUES (?, ?)", (owner_id, nome_categoria))
+        conn.execute("INSERT INTO categorie (owner_id, nome) VALUES (?, ?)",
+                     (owner_id, crypto.encrypt(owner_id, nome_categoria)))
         conn.commit()
         return True
     except sqlite3.IntegrityError:
@@ -61,9 +108,9 @@ def add_category(owner_id, nome_categoria):
 def get_categories(owner_id):
     conn = get_connection()
     curs = conn.execute("SELECT * FROM categorie WHERE owner_id = ?", (owner_id,))
-    result = curs.fetchall()
+    result = read_rows(curs)
     conn.close()
-    return result
+    return sorted(result, key=lambda category: category["nome"])
 
 # --- LE FUNZIONI CHE TI MANCAVANO ---
 
@@ -71,9 +118,9 @@ def get_category_by_id(owner_id, cat_id):
     """Recupera una singola categoria per ID"""
     conn = get_connection()
     curs = conn.execute("SELECT * FROM categorie WHERE id = ? AND owner_id = ?", (cat_id, owner_id))
-    res = curs.fetchone()
+    rows = read_rows(curs)
     conn.close()
-    return res
+    return rows[0] if rows else None
 
 def count_products_in_category(owner_id, cat_id):
     """Conta quanti prodotti ci sono in una categoria"""
@@ -87,7 +134,8 @@ def update_category_name(owner_id, cat_id, new_name):
     """Rinomina una categoria"""
     conn = get_connection()
     try:
-        conn.execute("UPDATE categorie SET nome = ? WHERE id = ? AND owner_id = ?", (new_name, cat_id, owner_id))
+        conn.execute("UPDATE categorie SET nome = ? WHERE id = ? AND owner_id = ?",
+                     (crypto.encrypt(owner_id, new_name), cat_id, owner_id))
         conn.commit()
         return True
     except sqlite3.IntegrityError:
@@ -115,7 +163,7 @@ def add_product(owner_id, categoria_id, nome, quantita, soglia):
     curs = conn.execute('''
         INSERT INTO prodotti (owner_id, categoria_id, nome, quantita, soglia_minima)
         SELECT owner_id, id, ?, ?, ? FROM categorie WHERE id = ? AND owner_id = ?
-    ''', (nome, quantita, soglia, categoria_id, owner_id))
+    ''', (crypto.encrypt(owner_id, nome), quantita, soglia, categoria_id, owner_id))
     conn.commit()
     conn.close()
     return curs.rowcount > 0
@@ -125,34 +173,32 @@ def get_products(owner_id):
     query = '''
         SELECT p.*, c.nome as nome_categoria 
         FROM prodotti p
-        LEFT JOIN categorie c ON p.categoria_id = c.id
+        LEFT JOIN categorie c ON p.categoria_id = c.id AND c.owner_id = p.owner_id
         WHERE p.owner_id = ?
-        ORDER BY c.nome, p.nome
     '''
     curs = conn.execute(query, (owner_id,))
-    result = curs.fetchall()
+    result = read_rows(curs)
     conn.close()
-    return result
+    return sorted(result, key=by_category_and_name)
 
 def get_low_stock_products(owner_id):
     conn = get_connection()
     query = '''
         SELECT p.*, c.nome as nome_categoria 
         FROM prodotti p
-        LEFT JOIN categorie c ON p.categoria_id = c.id
+        LEFT JOIN categorie c ON p.categoria_id = c.id AND c.owner_id = p.owner_id
         WHERE p.owner_id = ? AND p.quantita <= p.soglia_minima
-        ORDER BY c.nome, p.nome
     '''
     curs = conn.execute(query, (owner_id,))
-    result = curs.fetchall()
+    result = read_rows(curs)
     conn.close()
-    return result
+    return sorted(result, key=by_category_and_name)
 
 def get_orphaned_products(owner_id):
     """Recupera i prodotti che non hanno una categoria (orfani)"""
     conn = get_connection()
     curs = conn.execute("SELECT * FROM prodotti WHERE owner_id = ? AND categoria_id IS NULL", (owner_id,))
-    result = curs.fetchall()
+    result = read_rows(curs)
     conn.close()
     return result
 
@@ -164,16 +210,16 @@ def get_products_by_category(owner_id, category_id):
     conn = get_connection()
     query = "SELECT * FROM prodotti WHERE categoria_id = ? AND owner_id = ?"
     curs = conn.execute(query, (category_id, owner_id))
-    result = curs.fetchall()
+    result = read_rows(curs)
     conn.close()
     return result
 
 def get_product_by_id(owner_id, product_id):
     conn = get_connection()
     curs = conn.execute("SELECT * FROM prodotti WHERE id = ? AND owner_id = ?", (product_id, owner_id))
-    result = curs.fetchone()
+    rows = read_rows(curs)
     conn.close()
-    return result
+    return rows[0] if rows else None
 
 def update_product_quantity(owner_id, product_id, new_quantity):
     conn = get_connection()

@@ -3,18 +3,23 @@ import datetime
 import json
 import os
 import runpy
+import sqlite3
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
 
 os.environ["TELEGRAM_TOKEN"] = "1:finto"
+os.environ["HOMESTOCK_KEY"] = "ab" * 64
 
 from telegram import CallbackQuery, Chat, Message, MessageEntity, Update, User
 from telegram.ext import Application
 from telegram.request import BaseRequest
 
 import constants
+import crypto
 import database
 import utils
 
@@ -290,7 +295,7 @@ class BotTest(unittest.IsolatedAsyncioTestCase):
         intruder = {"user": User(2, "Altro", False), "chat": Chat(2, "private")}
         database.add_category(2, "Bagno")
         database.add_product(2, 2, "Sapone", 1, 1)
-        before = [tuple(row) for row in database.get_products(1) + database.get_categories(1)]
+        before = database.get_products(1) + database.get_categories(1)
 
         for data in ("mod_prod_1", "act_stock_plus_1", "act_stock_minus_1", "act_thr_plus_1", "act_qty_1",
                      "act_del_1", "act_delok_1", "act_move_do_1_2", "mod_cat_1"):
@@ -318,7 +323,7 @@ class BotTest(unittest.IsolatedAsyncioTestCase):
             await self.write(text, **intruder)
         self.assertIn("Categoria non trovata", self.shown())
 
-        self.assertEqual([tuple(row) for row in database.get_products(1) + database.get_categories(1)], before)
+        self.assertEqual(database.get_products(1) + database.get_categories(1), before)
 
     def test_database_checks_the_owner(self):
         self.assertIsNone(database.get_product_by_id(2, 1))
@@ -442,7 +447,8 @@ class BotTest(unittest.IsolatedAsyncioTestCase):
         """Aggiunge prodotti con nomi lunghi alla categoria 1"""
         conn = database.get_connection()
         conn.executemany("INSERT INTO prodotti (owner_id, categoria_id, nome, quantita, soglia_minima) "
-                         "VALUES (1, 1, ?, ?, 1)", [(f"Prodotto {i:03} {'x' * 37}", quantity) for i in range(count)])
+                         "VALUES (1, 1, ?, ?, 1)", [(crypto.encrypt(1, f"Prodotto {i:03} {'x' * 37}"), quantity)
+                                                    for i in range(count)])
         conn.commit()
         conn.close()
 
@@ -503,6 +509,82 @@ class BotTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.buttons(), third_page)
         await self.tap(third_page[0].replace("mod_prod_", "act_delok_"))
         self.assertEqual(self.buttons()[0], third_page[1])
+
+    # Nomi cifrati
+
+    def raw_database(self):
+        return Path(database.DB_NAME).read_bytes()
+
+    def test_names_are_not_readable_in_the_file(self):
+        database.add_category(1, "Bagno")
+        database.update_category_name(1, 2, "Cantina")
+        for name in ("Cucina", "Latte", "Bagno", "Cantina"):
+            self.assertNotIn(name.encode(), self.raw_database())
+        self.assertEqual([c["nome"] for c in database.get_categories(1)], ["Cantina", "Cucina"])
+        self.assertEqual(database.get_products(1)[0]["nome_categoria"], "Cucina")
+
+    def test_same_name_differs_between_chats_but_not_inside_one(self):
+        self.assertNotEqual(crypto.encrypt(1, "Latte"), crypto.encrypt(2, "Latte"))
+        self.assertFalse(database.add_category(1, "Cucina"))
+        self.assertTrue(database.add_category(2, "Cucina"))
+        database.add_category(1, "Bagno")
+        self.assertFalse(database.update_category_name(1, 3, "Cucina"))
+
+    def test_categories_are_sorted_by_name(self):
+        for name in ("Zenzero", "Bagno", "Frigo", "Dispensa"):
+            database.add_category(1, name)
+        self.assertEqual([c["nome"] for c in database.get_categories(1)],
+                         ["Bagno", "Cucina", "Dispensa", "Frigo", "Zenzero"])
+
+    def test_products_are_sorted_by_category_and_name(self):
+        database.add_category(1, "Bagno")
+        for category, name in ((1, "Burro"), (2, "Sapone"), (2, "Dentifricio")):
+            database.add_product(1, category, name, 0, 1)
+        self.assertEqual([p["nome"] for p in database.get_products(1)], ["Dentifricio", "Sapone", "Burro", "Latte"])
+        self.assertEqual([p["nome"] for p in database.get_low_stock_products(1)], ["Dentifricio", "Sapone", "Burro"])
+        database.delete_category(1, 1)
+        self.assertEqual([p["nome"] for p in database.get_products(1)], ["Burro", "Latte", "Dentifricio", "Sapone"])
+
+    def test_old_database_is_converted_once(self):
+        conn = sqlite3.connect(database.DB_NAME)
+        conn.execute("DELETE FROM prodotti")
+        conn.execute("DELETE FROM categorie")
+        conn.execute("INSERT INTO categorie (id, owner_id, nome) VALUES (7, -100, 'Vecchia dispensa')")
+        conn.executemany("INSERT INTO prodotti (id, owner_id, categoria_id, nome, quantita, soglia_minima) "
+                         "VALUES (?, -100, ?, ?, 3, 2)", [(8, 7, "Perché_no è"), (9, None, "Senza casa"), (10, 7, "Eliminato")])
+        conn.execute("DELETE FROM prodotti WHERE id = 10")
+        conn.commit()
+        conn.close()
+        self.assertIn(b"Vecchia dispensa", self.raw_database())
+
+        database.init_db()
+        for name in ("Vecchia dispensa", "Perché_no è", "Senza casa", "Eliminato"):
+            self.assertNotIn(name.encode(), self.raw_database())
+        self.assertEqual([(p["id"], p["nome"], p["nome_categoria"], p["quantita"], p["soglia_minima"])
+                          for p in database.get_products(-100)],
+                         [(9, "Senza casa", None, 3, 2), (8, "Perché_no è", "Vecchia dispensa", 3, 2)])
+
+        converted = self.raw_database()
+        database.init_db()
+        self.assertEqual(self.raw_database(), converted)
+
+    def test_wrong_key_stops_the_bot_and_changes_nothing(self):
+        conn = sqlite3.connect(database.DB_NAME)
+        conn.execute("INSERT INTO prodotti (owner_id, nome) VALUES (1, 'In chiaro')")
+        conn.commit()
+        conn.close()
+        before = self.raw_database()
+        with mock.patch.object(crypto, "_cipher", crypto.AESSIV(b"x" * 64)), self.assertRaisesRegex(ValueError, "HOMESTOCK_KEY"):
+            database.init_db()
+        self.assertEqual(self.raw_database(), before)
+
+    def test_missing_or_invalid_key_stops_the_bot(self):
+        for key in ("", "abc", "ab" * 32):
+            with self.subTest(key=key):
+                run = subprocess.run([sys.executable, "-c", "import config"], cwd=Path(__file__).parent,
+                                     env={**os.environ, "HOMESTOCK_KEY": key}, capture_output=True, text=True)
+                self.assertNotEqual(run.returncode, 0)
+                self.assertIn("HOMESTOCK_KEY", run.stderr)
 
 
 if __name__ == "__main__":
