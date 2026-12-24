@@ -8,6 +8,7 @@ from telegram.ext import (
 from telegram.error import NetworkError
 from telegram.request import HTTPXRequest
 
+import accounts
 import config
 import database
 import constants
@@ -34,8 +35,12 @@ async def global_error_handler(update: object, context: ContextTypes.DEFAULT_TYP
 
 
 if __name__ == '__main__':
+    if not config.TOKEN:
+        raise ValueError("ERRORE: Nessun Token trovato! Controlla il file .env")
+
     # Init Database
     database.init_db()
+    accounts.init_db()
 
     # --- CONFIGURAZIONE RETE ---
     # Impostiamo i timeout per rendere il bot più tollerante alle reti mobili
@@ -50,8 +55,7 @@ if __name__ == '__main__':
     # 2. Costruzione App
     app = (
         ApplicationBuilder()
-        # NOTA: Assicurati che nel tuo config.py la variabile si chiami TOKEN o TELEGRAM_TOKEN
-        .token(config.TELEGRAM_TOKEN if hasattr(config, 'TELEGRAM_TOKEN') else config.TOKEN)
+        .token(config.TOKEN)
         .request(trequest)
         .build()
     )
@@ -145,6 +149,8 @@ if __name__ == '__main__':
 
     app.add_handler(CommandHandler("help", common.help_command))
     app.add_handler(CommandHandler("privacy", common.privacy))
+    if config.WEB_URL:
+        app.add_handler(CommandHandler("webapp", common.webapp))
     app.add_handler(MessageHandler(filters.StatusUpdate.MIGRATE, common.group_migrated))
 
     # Prints

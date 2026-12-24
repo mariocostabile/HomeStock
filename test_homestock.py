@@ -13,11 +13,13 @@ from unittest import mock
 
 os.environ["TELEGRAM_TOKEN"] = "1:finto"
 os.environ["HOMESTOCK_KEY"] = "ab" * 64
+os.environ["HOMESTOCK_WEB_URL"] = "https://bots.example.ts.net/homestock/"
 
 from telegram import CallbackQuery, Chat, Message, MessageEntity, Update, User
 from telegram.ext import Application
 from telegram.request import BaseRequest
 
+import accounts
 import constants
 import crypto
 import database
@@ -672,6 +674,35 @@ class BotTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual([(p["nome_categoria"], p["nome"], p["quantita"]) for p in database.get_products(-1005)],
                              [("Bagno", "Sapone", 1), ("Frigo", "Burro", 1), ("Frigo", "Uova", 6)])
         self.assertEqual(len(database.get_products(1)), 1)
+
+    # Web app
+
+    async def test_webapp_link_sets_the_password_of_who_asked(self):
+        await self.write("/webapp")
+        self.assertIn("Il tuo ID: 1\n", self.shown())
+        markup = next(p["reply_markup"] for _, p in FakeTelegram.calls if "reply_markup" in p)
+        markup = json.loads(markup) if isinstance(markup, str) else markup
+        url, secret = markup["inline_keyboard"][0][0]["url"].split("#")
+        self.assertEqual(url, "https://bots.example.ts.net/homestock/")
+        user_id, token = secret.split(".")
+        self.assertEqual(user_id, "1")
+        self.assertEqual(accounts.set_password(token, "una password lunga"), 1)
+
+    async def test_webapp_gives_no_link_in_groups(self):
+        await self.write("/webapp", chat=Chat(-100, "supergroup"))
+        self.assertIn("in privato", self.shown())
+        self.assertNotIn("reply_markup", str(FakeTelegram.calls))
+
+    async def test_delete_all_data_removes_web_access(self):
+        for user_id in (1, 2):
+            accounts.set_password(accounts.create_link(user_id), "una password lunga")
+        session = accounts.create_session(1)
+        await self.write("/cancella_dati")
+        self.assertIn("accesso web", self.shown())
+        await self.tap("wipe_ok")
+        self.assertFalse(accounts.has_account(1))
+        self.assertIsNone(accounts.session_user(session))
+        self.assertTrue(accounts.has_account(2))
 
 
 if __name__ == "__main__":

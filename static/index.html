@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>HomeStock</title>
+  <link rel="stylesheet" href="style.css">
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <main>
+    <h1>HomeStock</h1>
+
+    <form id="login" hidden>
+      <label>ID Telegram
+        <input name="id" inputmode="numeric" autocomplete="username" required>
+      </label>
+      <label>Password
+        <input name="password" type="password" autocomplete="current-password" required>
+      </label>
+      <button>Entra</button>
+      <p>Prima volta o password dimenticata? Scrivi <b>/webapp</b> al bot su Telegram.</p>
+    </form>
+
+    <form id="choose" hidden>
+      <p>Scegli la password per entrare in HomeStock dal web.</p>
+      <label>ID Telegram
+        <input name="id" autocomplete="username" readonly>
+      </label>
+      <label>Password, almeno 10 caratteri
+        <input name="password" type="password" autocomplete="new-password" minlength="10" maxlength="200" required>
+      </label>
+      <label>Ripeti la password
+        <input name="repeat" type="password" autocomplete="new-password" required>
+      </label>
+      <button>Salva ed entra</button>
+    </form>
+
+    <section id="home" hidden>
+      <p>Sei entrato con l'ID <b id="user"></b>.</p>
+      <p>L'inventario arriverà qui.</p>
+      <button id="logout" type="button">Esci</button>
+    </section>
+
+    <p id="message" role="alert"></p>
+  </main>
+</body>
+</html>
