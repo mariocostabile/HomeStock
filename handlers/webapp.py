@@ -57,8 +57,13 @@ async def member_changed(update: Update, context: ContextTypes.DEFAULT_TYPE):
 async def bot_changed(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """Se il bot non è più amministratore non può più verificare nessuno: il gruppo si chiude sul web"""
     change = update.my_chat_member
-    if change.new_chat_member.status != ChatMember.ADMINISTRATOR:
-        accounts.delete_group(change.chat.id)
+    if change.new_chat_member.status == ChatMember.ADMINISTRATOR or not accounts.has_group(change.chat.id):
+        return
+    accounts.delete_group(change.chat.id)
+    if is_in_group(change.new_chat_member):
+        await context.bot.send_message(
+            change.chat.id, "🌐 Non sono più amministratore, quindi l'inventario del gruppo non è più aperto sul web. "
+            "Qui su Telegram funziona tutto come prima.\n\nPer riaprirlo rendimi amministratore e riscrivi /webapp.")
 
 
 async def check_member(bot, chat_id, user_id):
