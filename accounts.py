@@ -15,8 +15,9 @@ LINK_SECONDS = 10 * 60
 SESSION_SECONDS = 30 * 24 * 60 * 60
 MAX_FAILURES = 5
 LOCK_SECONDS = 15 * 60
-MIN_PASSWORD_LENGTH = 10
+MIN_PASSWORD_LENGTH = 12
 MAX_PASSWORD_LENGTH = 200
+OBVIOUS = ("password", "homestock", "telegram", "qwerty", "12345")
 
 # Ogni impronta usa 16 MB e parecchia CPU: poche alla volta, il resto attende
 _hashing = threading.BoundedSemaphore(2)
@@ -73,8 +74,16 @@ def password_problem(password):
         return f"La password deve avere almeno {MIN_PASSWORD_LENGTH} caratteri."
     if len(password) > MAX_PASSWORD_LENGTH:
         return f"La password può avere al massimo {MAX_PASSWORD_LENGTH} caratteri."
-    if password.isdigit():
-        return "La password non può essere fatta solo di numeri."
+    missing = [name for name, found in (
+        ("una maiuscola", any(c.isupper() for c in password)),
+        ("una minuscola", any(c.islower() for c in password)),
+        ("un numero", any(c.isdigit() for c in password)),
+        ("un segno, come ! ? - _", any(not c.isalnum() for c in password)),
+    ) if not found]
+    if missing:
+        return f"Nella password manca: {', '.join(missing)}."
+    if any(word in password.lower() for word in OBVIOUS):
+        return "Password troppo facile da indovinare: evita parole come \"password\" o \"homestock\"."
     return None
 
 
