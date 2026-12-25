@@ -24,6 +24,7 @@ HomeStock supporta nativamente i gruppi Telegram.
 
 ### Web App
 * **Tablet in cucina:** Modalità per uno schermo fisso, in orizzontale o in verticale: bottoni grandi, tutti i comandi, cambio di inventario con un tocco, tastierino numerico, schermo sempre acceso e dati che si aggiornano da soli. Si attiva dal menu e vale solo per quel dispositivo.
+* **Un solo gruppo sul dispositivo:** Su un tablet condiviso si può togliere il proprio inventario: resta apribile solo quello del gruppo, finché non si esce e si rientra con la password.
 * **Personalizzazione:** Sette stili (Classico, Fumetto, Neon, Barattoli, Fumetto + barattoli, Caramella, Calamite), uno per il giorno e uno per la sera, ognuno con i suoi suoni, che si possono spegnere.
 
 ## Architettura Tecnica

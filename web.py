@@ -225,7 +225,7 @@ async def page(request):
 # --- INVENTARIO ---
 # owner_id è la chat dell'inventario. In privato la chat col bot ha lo stesso ID dell'utente
 
-def inventory(user_id, owner_id):
+def inventory(user_id, owner_id, locked):
     def number(value):
         return int(value) if value.is_integer() else value
 
@@ -237,7 +237,9 @@ def inventory(user_id, owner_id):
     return {
         "id": user_id,
         "group": owner_id if owner_id != user_id else None,
-        "groups": [{"id": chat_id, "title": title} for chat_id, title in accounts.user_groups(user_id)],
+        "locked": locked,
+        "groups": [{"id": chat_id, "title": title} for chat_id, title in accounts.user_groups(user_id)
+                   if not locked or chat_id == owner_id],
         "categories": [{"id": c["id"], "name": c["nome"]} for c in database.get_categories(owner_id)],
         "products": [{"id": p["id"], "name": p["nome"], "category": p["categoria_id"],
                       "quantity": number(p["quantita"]), "minimum": number(p["soglia_minima"])} for p in products],
@@ -329,31 +331,40 @@ async def group_error(user_id, group):
 
 def for_user(action, *names):
     """Pagina che esegue action(owner_id, *campi) e restituisce l'inventario aggiornato"""
-    def run(user_id, owner_id, fields):
+    def run(token, user_id, owner_id, locked, fields):
         if action is send_list:
             action(user_id, owner_id, *fields)
+        elif action is only_group:
+            action(token, user_id, owner_id)
+            locked = True
         elif action:
             action(owner_id, *fields)
-        return inventory(user_id, owner_id)
+        return inventory(user_id, owner_id, locked)
 
     async def endpoint(request):
         # Il corpo prima dei controlli: chi lo invia lentamente non conserva un accesso già tolto
         fields = await read_fields(request, *names) if request.method == "POST" else []
         token = session_token(request)
-        user_id = await run_in_threadpool(accounts.session_user, token)
-        if user_id is None:
+        session = await run_in_threadpool(accounts.open_session, token)
+        if session is None:
             return error("Accesso scaduto: entra di nuovo.", 401)
+        user_id, only = session
         group = request.query_params.get("group")
+        if only is not None:
+            if request.method == "POST" and group != str(only):
+                return error("Qui si apre solo un gruppo. Per gli altri inventari premi Esci e rientra.", 403)
+            group = str(only)
         if group is not None:
             if refused := await group_error(user_id, group):
                 return refused
             # La verifica può durare secondi: intanto l'accesso può essere stato chiuso
-            if await run_in_threadpool(accounts.session_user, token) != user_id:
+            if await run_in_threadpool(accounts.open_session, token) != session:
                 return error("Accesso scaduto: entra di nuovo.", 401)
         if fields is None:
             return error("Richiesta non valida.")
         try:
-            response = JSONResponse(await run_in_threadpool(run, user_id, user_id if group is None else int(group), fields))
+            owner_id = user_id if group is None else int(group)
+            response = JSONResponse(await run_in_threadpool(run, token, user_id, owner_id, only is not None, fields))
             return with_session(response, token) if await run_in_threadpool(accounts.renew_session, token) else response
         except database.Refused as e:
             return error(str(e), 409)
@@ -366,6 +377,12 @@ def send_list(user_id, owner_id, name):
     if name not in ("shopping", "inventory"):
         raise KeyError(name)
     found(accounts.request_list(user_id, owner_id, name), "Aspetta qualche secondo prima di inviare di nuovo.")
+
+
+def only_group(token, user_id, owner_id):
+    if owner_id == user_id:
+        raise KeyError("group")
+    accounts.only_group(token, owner_id)
 
 
 app = Security(Starlette(routes=[
@@ -386,6 +403,7 @@ app = Security(Starlette(routes=[
         ("product/set", set_product, "id", "field", "value"),
         ("product/step", step_product, "id", "field", "step"),
         ("send", send_list, "list"),
+        ("only", only_group),
     )),
     Mount("/", StaticFiles(directory=STATIC)),
 ]))

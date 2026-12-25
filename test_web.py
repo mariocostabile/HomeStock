@@ -587,13 +587,63 @@ class WebTest(unittest.TestCase):
         fields = {"id": str(before[0]["id"]), "name": "X", "category": str(before[0]["id"]), "quantity": "1", "minimum": "1",
                   "field": "quantity", "value": "1", "step": "1", "list": "inventory"}
         shared = [path for path in paths if path not in ("/api/login", "/api/password", "/api/logout")]
-        self.assertEqual(len(shared), 10)
+        self.assertEqual(len(shared), 11)
         for path in shared:
             with self.subTest(path=path):
                 self.assertEqual(stranger.post(path + "?group=-100", json=fields).status_code, 403)
                 self.assertEqual(self.browser().post(path + "?group=-100", json=fields).status_code, 401)
         self.assertEqual(database.get_categories(-100), before)
         self.assertEqual(stranger.get("/api/inventory").json()["groups"], [])
+
+    def test_device_left_in_the_kitchen_opens_only_one_group(self):
+        members = [7]
+        self.bot(members)
+        self.bot(members, -200)
+        tablet, phone = self.register(), self.browser()
+        self.assertEqual(phone.post("/api/login", json={"id": "7", "password": PASSWORD}).status_code, 200)
+        self.do(tablet, "category/add", name="Segreta")
+        self.assertEqual(tablet.get("/api/inventory?group=-200").status_code, 200)
+        self.assertEqual(tablet.post("/api/only", json={}).status_code, 400)  # serve un gruppo aperto
+        self.assertFalse(tablet.get("/api/inventory?group=-100").json()["locked"])
+        state = tablet.post("/api/only?group=-100", json={}).json()
+        self.assertEqual((state["group"], state["locked"], [g["id"] for g in state["groups"]]), (-100, True, [-100]))
+
+        # Qualunque inventario si chieda arriva quello del gruppo, e altrove non si scrive
+        for query in ("", "?group=-200", "?group=7", "?group=-0100", "?group=", "?group=-100"):
+            with self.subTest(query=query):
+                response = tablet.get("/api/inventory" + query)
+                self.assertEqual((response.json()["group"], response.json()["groups"]), (-100, state["groups"]))
+                self.assertNotIn("Segreta", response.text)
+                if query != "?group=-100":
+                    self.assertEqual(tablet.post("/api/category/add" + query, json={"name": "Altrove"}).status_code, 403)
+                    self.assertEqual(tablet.post("/api/send" + query, json={"list": "inventory"}).status_code, 403)
+                    self.assertEqual(tablet.post("/api/only" + query, json={}).status_code, 403)
+        self.assertEqual(tablet.post("/api/category/add?group=-100", json={"name": "Comune"}).status_code, 200)
+        self.assertEqual([c["name"] for c in phone.get("/api/inventory").json()["categories"]], ["Segreta"])
+
+        # Vale anche se il gruppo cambia numero, si chiude o la sessione si rinnova
+        accounts.move_group(-100, -300)
+        members.append(7)
+        self.assertEqual(tablet.get("/api/inventory").json()["group"], -300)
+        self.now += 2 * 24 * 60 * 60
+        self.assertEqual(tablet.get("/api/inventory").json()["group"], -300)
+        accounts.delete_group(-300)
+        self.assertEqual(tablet.get("/api/inventory").status_code, 403)
+
+        # Per riavere tutto si esce e si rientra
+        tablet.post("/api/logout", json={})
+        self.assertEqual(tablet.get("/api/inventory").status_code, 401)
+        tablet.post("/api/login", json={"id": "7", "password": PASSWORD})
+        self.assertIn("Segreta", tablet.get("/api/inventory").text)
+
+    def test_sessions_table_from_the_previous_version(self):
+        browser = self.register()
+        conn = database.get_connection()
+        conn.execute("ALTER TABLE web_sessions DROP COLUMN only_group")
+        conn.commit()
+        conn.close()
+        accounts.init_db()
+        self.assertFalse(browser.get("/api/inventory").json()["locked"])
 
     def test_who_leaves_the_group_is_out(self):
         members = [7, 8]
