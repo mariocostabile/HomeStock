@@ -1,15 +1,11 @@
+/* Niente :has() né altre novità dei browser: il tablet in cucina ne ha uno vecchio, che salterebbe tutta la regola */
+
 /* Stili. I colori sono qui; ciò che uno stile ha di suo è in fondo. low, edge e full: da comprare, al minimo, abbastanza */
 [data-style] {
   color-scheme: light; --back: none;
   --page: #f4f5f1; --card: #ffffff; --line: #d9ddd3; --text: #1c211b; --soft: #5b6358;
   --main: #1f6b45; --on-main: #ffffff; --danger: #b3261e; --ok: #15803d;
   --low: #ffd9d5; --edge: #ffedb8; --full: #d3f0dc;
-}
-[data-style=classico][data-dark] {
-  color-scheme: dark;
-  --page: #141713; --card: #1f231e; --line: #394037; --text: #eceee9; --soft: #a5ada1;
-  --main: #7fd1a3; --on-main: #0d2016; --danger: #ff8a80; --ok: #4ade80;
-  --low: #56211d; --edge: #4d3d10; --full: #1d432c;
 }
 [data-style=calamite] {
   --back: linear-gradient(100deg, #eef1f3, #cfd6db 45%, #f3f5f6 60%, #d3d9de);
@@ -127,9 +123,6 @@ button:disabled { opacity: .55; cursor: default; }
 .knob svg { width: 1.4rem; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
 [data-on] .track { background: #1f8a4c; }
 [data-on] .knob { transform: translateX(1.75rem); color: #1f8a4c; }
-#dark .knob { color: #b45f00; }
-#dark[data-on] .track { background: #5e5ce6; }
-#dark[data-on] .knob { color: #5e5ce6; }
 
 /* Scelta dello stile: ogni bottone usa i colori del suo stile */
 .styles { display: grid; grid-template-columns: repeat(auto-fit, minmax(8rem, 1fr)); gap: .75rem; }
@@ -140,10 +133,10 @@ button:disabled { opacity: .55; cursor: default; }
 .fill { display: none; position: absolute; inset: 0; background: var(--state); pointer-events: none;
   transition: transform .7s cubic-bezier(.3, 1.3, .5, 1), background-color .4s; }
 :root:not([data-style=classico]) :is(.list, .bar) .fill { display: block; background: var(--bar); transform: scaleX(var(--level)); transform-origin: left; }
-:root:not([data-style=classico]) .list a:has(> .fill) { padding-bottom: 1.15rem; }
-:root:not([data-style=classico]) .list a:has(> .fill)::before { content: ""; background: color-mix(in srgb, var(--text) 16%, transparent); }
-.list .fill, .list a:has(> .fill)::before { position: absolute; inset: auto .9rem .5rem; height: .4rem; border-radius: 1rem; }
-.list a:has(> .fill) { position: relative; overflow: hidden; }
+:root:not([data-style=classico]) .list :is(.low, .edge, .full) { padding-bottom: 1.15rem; }
+:root:not([data-style=classico]) .list :is(.low, .edge, .full)::before { content: ""; background: var(--text); opacity: .16; }
+.list .fill, .list :is(.low, .edge, .full)::before { position: absolute; inset: auto .9rem .5rem; height: .4rem; border-radius: 1rem; }
+.list :is(.low, .edge, .full) { position: relative; overflow: hidden; }
 .list a > :not(.fill) { position: relative; }
 /* La barra dice già lo stato con il colore; chi usa un lettore di schermo lo sente ancora */
 :root:not([data-style=classico]) .list .fill + [role=img] { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
@@ -168,9 +161,9 @@ button, .button, .tile, .list a, .card .name, .number, #rail a, #back { transiti
 
 /* Tablet in cucina */
 [data-kitchen] body { font-size: 1.25rem; }
-[data-kitchen] main:has(#rail:not([hidden])) { display: grid; grid-template-columns: 8.5rem minmax(0, 1fr); align-content: start; gap: 0 1.25rem;
+[data-kitchen] [data-view=home] main { display: grid; grid-template-columns: 8.5rem minmax(0, 1fr); align-content: start; gap: 0 1.25rem;
   max-width: none; min-height: 100vh; padding: 1rem 1.25rem; }
-[data-kitchen] main:has(#rail:not([hidden])) > :not(#rail) { grid-column: 2; }
+[data-kitchen] [data-view=home] main > :not(#rail) { grid-column: 2; }
 #rail { position: sticky; top: 1rem; grid-column: 1; grid-row: 1 / span 4; display: flex; flex-direction: column; gap: .75rem;
   height: calc(100vh - 2rem); }
 #rail::before { content: ""; flex: none; height: 6.5rem; margin-bottom: -1.2rem; background: url(cat.png) center / contain no-repeat; }
@@ -193,24 +186,25 @@ button, .button, .tile, .list a, .card .name, .number, #rail a, #back { transiti
 #inventories [aria-pressed=true] { background: var(--main); color: var(--on-main); }
 [data-kitchen] #back[hidden] ~ :is(#where, #logout) { order: 1; }
 
-.chips { display: flex; gap: .6rem; margin: 0 -1.25rem 1rem 0; padding: .3rem 1.25rem .3rem .3rem; overflow-x: auto; scrollbar-width: none; }
+.chips { display: flex; flex-wrap: wrap; gap: .6rem; margin: 0 0 1rem; padding: .3rem 0; }
 .chips .button { flex: none; width: auto; min-height: 3.75rem; margin: 0; padding: .5rem 1.25rem; font-weight: 700; }
 .chips [aria-current] { border-color: var(--text); background: var(--text); color: var(--page); }
 
-.cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr)); gap: 1rem; margin: 0 0 1.25rem; padding: 0; list-style: none; }
-.card { display: grid; grid-template-columns: minmax(0, 1fr) 6rem; grid-template-rows: auto 5rem 5rem; gap: .5rem; padding: .9rem;
+.cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(15.5rem, 1fr)); gap: 1rem; margin: 0 0 1.25rem; padding: 0; list-style: none; }
+.card { display: grid; grid-template-columns: 4.5rem minmax(0, 1fr) 4.5rem; grid-template-rows: 1fr 4.5rem; gap: .5rem .15rem; padding: .75rem .8rem;
   border: 2px solid var(--line); border-radius: 1.25rem; background: var(--state); }
 .low { --state: var(--low); --bar: var(--low-bar, var(--low)); }
 .edge { --state: var(--edge); --bar: var(--edge-bar, var(--edge)); }
 .full { --state: var(--full); --bar: var(--full-bar, var(--full)); }
-.card .name { grid-column: 1 / -1; min-height: 3.6rem; color: inherit; text-decoration: none; font-size: 1.45rem; font-weight: 700; line-height: 1.15; }
+.card .name { grid-column: 1 / -1; color: inherit; text-decoration: none; font-size: 1.45rem; font-weight: 700; line-height: 1.15; }
 .card .name span { display: -webkit-box; overflow: hidden; overflow-wrap: anywhere; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 .card .name small { display: block; font-size: 1rem; font-weight: 600; }
-.card .number { grid-row: 2 / span 2; font-size: 4.5rem; font-weight: 800; line-height: 1; }
-.card .number small { font-size: 1.1rem; font-weight: 600; line-height: 1.6; }
+.card .number { font-size: 3rem; font-weight: 800; line-height: .9; }
+.card .number[data-long] { font-size: 1.9rem; }
+.card .number small { font-size: 1rem; font-weight: 600; line-height: 1.4; }
 [data-kitchen] .card button { min-height: 0; margin: 0; padding: 0; border-radius: 1rem; font-size: 2.75rem; font-weight: 700; line-height: 1; touch-action: manipulation; }
 .card .more { border-color: var(--text); background: var(--text); color: var(--page); }
-.card .less { grid-column: 2; border-color: var(--text); }
+.card .less { border-color: var(--text); }
 
 [data-kitchen] .pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(17rem, 1fr)); gap: 1rem; }
 [data-kitchen] .stepper { margin: 0 0 1rem; }
@@ -220,8 +214,10 @@ button, .button, .tile, .list a, .card .name, .number, #rail a, #back { transiti
 [data-kitchen] .actions { display: grid; grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr)); gap: 1rem; }
 [data-kitchen] .actions { margin-bottom: 1rem; }
 [data-kitchen] .actions > * { min-height: 6.5rem; margin: 0; }
-[data-kitchen] form:has(.stepper) { display: grid; grid-template-columns: repeat(auto-fit, minmax(max(17rem, 40%), 1fr)); gap: 0 1rem; }
-[data-kitchen] form:has(.stepper) > :not(.stepper) { grid-column: 1 / -1; }
+[data-kitchen] #home form:not(.keypad) { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 0 1rem; }
+[data-kitchen] #home form > label { flex: 4 1 20rem; }
+[data-kitchen] #home form > .pair { flex: 1 0 100%; gap: 0 1rem; }
+[data-kitchen] #home form:not(.keypad) > .main { flex: 1 0 12rem; width: auto; margin-bottom: 1rem; }
 [data-kitchen] .danger { margin-top: 1.5rem; }
 [data-kitchen] .actions .danger { margin-top: 0; }
 
@@ -231,20 +227,21 @@ button, .button, .tile, .list a, .card .name, .number, #rail a, #back { transiti
 
 /* In verticale le sezioni passano in basso. Non orientation: la tastiera sullo schermo può cambiarla */
 @media (max-width: 44rem), (max-width: 64rem) and (min-height: 50rem) {
-  [data-kitchen] main:has(#rail:not([hidden])) { display: block; padding-bottom: 7.5rem; }
+  [data-kitchen] [data-view=home] main { display: block; padding-bottom: 7.5rem; }
   #rail { position: fixed; inset: auto 0 0; z-index: 2; flex-direction: row; gap: .5rem; height: auto; padding: .6rem; background: var(--page); }
   #rail::before { display: none; }
+  .chips { flex-wrap: nowrap; margin-right: -1.25rem; padding: .3rem 1.25rem .3rem .3rem; overflow-x: auto; scrollbar-width: none; }
   #rail a { min-height: 5.25rem; font-size: .9rem; }
 }
 @media (max-height: 34rem) { #rail::before { display: none; } }
 
 /* Accesso e scelta della password: un riquadro col gatto che si affaccia */
-main:has(#login:not([hidden]), #choose:not([hidden])) { display: grid; align-content: center; max-width: 28rem; min-height: 100vh; padding-block: 1rem; }
-main:has(#login:not([hidden]), #choose:not([hidden])) header { flex-direction: column; }
-:root main:has(#login:not([hidden]), #choose:not([hidden])) #title::before { content: ""; display: block; width: 8rem; height: 7.7rem; margin: 0 auto .25rem;
+body:not([data-view=home]) main { display: grid; align-content: center; max-width: 28rem; min-height: 100vh; padding-block: 1rem; }
+body:not([data-view=home]) main header { flex-direction: column; }
+:root body:not([data-view=home]) main #title::before { content: ""; display: block; width: 8rem; height: 7.7rem; margin: 0 auto .25rem;
   background: url(cat.png) center / contain no-repeat; }
-main:has(#login:not([hidden]), #choose:not([hidden])) #title { margin: 0 0 .75rem; font-size: 2rem; text-align: center; }
-#login, #choose { padding: 1.5rem 1.25rem .75rem; border: 1px solid var(--line); border-radius: 1.25rem; background: var(--card); }
+body:not([data-view=home]) main #title { margin: 0 0 .75rem; font-size: 2rem; text-align: center; }
+main > form { padding: 1.5rem 1.25rem .75rem; border: 1px solid var(--line); border-radius: 1.25rem; background: var(--card); }
 #restyle { margin: 1rem 0 0; }
 #restyle summary { width: fit-content; margin: 0 auto; list-style: none; }
 #restyle summary::-webkit-details-marker { display: none; }
@@ -253,14 +250,14 @@ main:has(#login:not([hidden]), #choose:not([hidden])) #title { margin: 0 0 .75re
 #restyle .swatch[aria-pressed=true] { outline-width: 3px; outline-offset: -6px; }
 #login > p, #choose > p { margin: 0 0 1rem; text-align: center; }
 :is(#login, #choose) input { background: var(--page); }
-@media (max-height: 34rem) { :root main:has(#login:not([hidden]), #choose:not([hidden])) #title::before { display: none; } }
+@media (max-height: 34rem) { :root body:not([data-view=home]) main #title::before { display: none; } }
 
 /* Gatto accanto al nome, nel menu degli stili nuovi */
 :root:not([data-style=classico], [data-kitchen]) #back[hidden] ~ h1::before { content: ""; display: inline-block; width: 2.75rem; height: 2.6rem;
   margin-right: .6rem; background: url(cat.png) center / contain no-repeat; vertical-align: middle; }
 
 /* Calamite: foglietti appesi al frigorifero */
-[data-style=calamite] :is(.tile, .card, .list, .settings, .stepper, #login, #choose) { border-color: transparent; border-radius: .3rem; box-shadow: 0 4px 9px #0004; }
+[data-style=calamite] :is(.tile, .card, .list, .settings, .stepper, main > form) { border-color: transparent; border-radius: .3rem; box-shadow: 0 4px 9px #0004; }
 [data-style=calamite] :is(.tile, .card) { position: relative; }
 [data-style=calamite] :is(.tile, .card)::before { content: ""; position: absolute; top: -.6rem; left: calc(50% - .7rem); width: 1.4rem; height: 1.4rem;
   border-radius: 50%; background: radial-gradient(circle at 35% 30%, #fff9, transparent 40%), #d62828; box-shadow: 0 2px 4px #0006; pointer-events: none; }
@@ -276,7 +273,7 @@ main:has(#login:not([hidden]), #choose:not([hidden])) #title { margin: 0 0 .75re
 
 /* Neon: insegne accese */
 [data-style=neon] #back[hidden] ~ h1 { color: var(--main); text-shadow: 0 0 5px color-mix(in srgb, var(--main) 40%, transparent); }
-[data-style=neon] :is(.tile, #rail [aria-current], #login, #choose) { border: 2px solid var(--main); box-shadow: 0 0 14px #ff4fd866, inset 0 0 16px #ff4fd826; }
+[data-style=neon] :is(.tile, #rail [aria-current], main > form) { border: 2px solid var(--main); box-shadow: 0 0 14px #ff4fd866, inset 0 0 16px #ff4fd826; }
 [data-style=neon] #rail [aria-current] { background: #ff4fd826; color: var(--main); }
 [data-style=neon] .card { border: 3px solid var(--state); background: #0b0719; box-shadow: 0 0 18px color-mix(in srgb, var(--state) 50%, transparent),
   inset 0 0 24px color-mix(in srgb, var(--state) 16%, transparent); }
@@ -288,8 +285,8 @@ main:has(#login:not([hidden]), #choose:not([hidden])) #title { margin: 0 0 .75re
 [data-style=neon] :is(button, .button, .tile, .number, nav a):active { box-shadow: 0 0 34px var(--main); }
 
 /* Fumetto: colori pieni, bordi neri, bottoni che si schiacciano sulla loro ombra */
-[data-style^=fumetto] :is(.tile, .card, .button, button:not(.quiet, .toggle, .swatch), nav a, .list, .settings, .stepper, .bar, input, select, #login, #choose) { border: 3px solid #111; }
-[data-style^=fumetto] :is(.tile, .card, .button:not(.settings *), .settings, .list, nav a, #login, #choose) { box-shadow: 4px 4px 0 #111; }
+[data-style^=fumetto] :is(.tile, .card, .button, button:not(.quiet, .toggle, .swatch), nav a, .list, .settings, .stepper, .bar, input, select, main > form) { border: 3px solid #111; }
+[data-style^=fumetto] :is(.tile, .card, .button:not(.settings *), .settings, .list, nav a, main > form) { box-shadow: 4px 4px 0 #111; }
 [data-style^=fumetto] .settings .button { border: 0; border-top: 3px solid #111; }
 [data-style^=fumetto] :is(.tile, .button, nav a):active { transform: translate(4px, 4px); box-shadow: 0 0 0 #111; }
 [data-style^=fumetto] .tile:nth-child(1) { --tint: #ff7ac6; }
@@ -307,10 +304,10 @@ main:has(#login:not([hidden]), #choose:not([hidden])) #title { margin: 0 0 .75re
   -webkit-mask: url(wave.svg) 0 0 / 100% 1.1rem repeat-x, linear-gradient(#000, #000) 0 1rem no-repeat;
   mask: url(wave.svg) 0 0 / 100% 1.1rem repeat-x, linear-gradient(#000, #000) 0 1rem no-repeat; }
 .swatch[data-style=fumetto-barattoli] { background: linear-gradient(transparent 60%, var(--full) 60%), var(--page); }
-:root[data-style=fumetto-barattoli] .list a:has(> .fill) { min-height: 3.75rem; padding: .5rem .9rem .5rem 3.5rem; }
-:root[data-style=fumetto-barattoli] .list a:has(> .fill)::before { inset: calc(50% - 1rem) auto auto .9rem; box-sizing: border-box; width: 1.8rem; height: 2.25rem;
-  border: 3px solid #111; border-radius: .35rem .35rem .6rem .6rem; background: #fff; }
-:root[data-style=fumetto-barattoli] .list a:has(> .fill)::after { content: ""; position: absolute; top: calc(50% - 1.35rem); left: 1.05rem; width: 1.5rem; height: .4rem;
+:root[data-style=fumetto-barattoli] .list :is(.low, .edge, .full) { min-height: 3.75rem; padding: .5rem .9rem .5rem 3.5rem; }
+:root[data-style=fumetto-barattoli] .list :is(.low, .edge, .full)::before { inset: calc(50% - 1rem) auto auto .9rem; box-sizing: border-box; width: 1.8rem; height: 2.25rem;
+  border: 3px solid #111; border-radius: .35rem .35rem .6rem .6rem; background: #fff; opacity: 1; }
+:root[data-style=fumetto-barattoli] .list :is(.low, .edge, .full)::after { content: ""; position: absolute; top: calc(50% - 1.35rem); left: 1.05rem; width: 1.5rem; height: .4rem;
   border-radius: .15rem; background: #111; }
 :root[data-style=fumetto-barattoli] .list a > .fill { inset: calc(50% - 1rem + 3px) auto auto calc(.9rem + 3px); width: calc(1.8rem - 6px); height: calc(2.25rem - 6px);
   border-radius: 0 0 .4rem .4rem; transform: scaleY(max(var(--level), .09)); transform-origin: bottom; }
@@ -320,11 +317,11 @@ main:has(#login:not([hidden]), #choose:not([hidden])) #title { margin: 0 0 .75re
 [data-style=barattoli] .card .less { border-color: #fff; background: #ffffff26; }
 
 /* Caramella: bottoni gonfi */
-[data-style=caramella] :is(.tile, .card, nav a, .button, .stepper, .settings, .list, #login, #choose) { border-color: transparent; border-radius: 1.75rem;
+[data-style=caramella] :is(.tile, .card, nav a, .button, .stepper, .settings, .list, main > form) { border-color: transparent; border-radius: 1.75rem;
   box-shadow: 0 7px 16px #a78bd64d, inset 0 -5px 9px #c9b6ee55; }
 [data-style=caramella] .settings .button { border-radius: 0; box-shadow: none; }
-[data-style=caramella] .card { padding: 1.1rem; }
-[data-style=caramella] .card button { justify-self: center; width: 5rem; border: 0; border-radius: 50%; background: #fff; box-shadow: 0 5px 10px #a78bd666, inset 0 -5px 8px #c9b6ee66; }
+[data-style=caramella] .card { padding: .8rem .9rem; }
+[data-style=caramella] .card button { border: 0; border-radius: 50%; background: #fff; box-shadow: 0 5px 10px #a78bd666, inset 0 -5px 8px #c9b6ee66; }
 [data-style=caramella] .card .more { background: linear-gradient(#8d6df2, #6f4fe0); color: #fff; }
 [data-style=caramella] :is(button:not(.quiet, .toggle), .button, .tile, nav a):active { transform: scale(1.06, .88); }
 [data-style=caramella][data-kitchen] .list { box-shadow: none; }
