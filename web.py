@@ -28,7 +28,8 @@ PORT = 8090
 MAX_BODY = 4096
 BODY_SECONDS = 10
 MAX_OPEN_BODIES = 10  # richieste ancora in arrivo dallo stesso indirizzo
-MAX_FAILED_LOGINS = 10  # dallo stesso indirizzo, poi si rifiuta
+MAX_LOGINS = 30  # dallo stesso indirizzo, anche riusciti: ognuno occupa il processore
+MAX_FAILED_LOGINS = 10
 BLOCK_SECONDS = 15 * 60
 MEMBER_WAIT = 6  # secondi di attesa per la verifica del bot, che guarda le richieste ogni secondo
 # __Host- impedisce agli altri indirizzi dello stesso dominio di impostare questo cookie
@@ -52,7 +53,7 @@ HEADERS = {
 hashes = asyncio.Semaphore(8)
 BUSY = "Troppi accessi insieme: riprova tra qualche secondo."
 # Solo in memoria: gli indirizzi di chi si collega non si salvano
-failed_logins = {}  # indirizzo -> (errori, fine del conteggio)
+logins = {}  # indirizzo -> (accessi, errori, fine del conteggio)
 open_bodies = Counter()
 
 
@@ -65,6 +66,7 @@ def client_address(request):
         address = ip_address(request.headers.get("x-forwarded-for", ""))
     except ValueError:
         return None
+    address = getattr(address, "ipv4_mapped", None) or address  # ::ffff:203.0.113.5 è un indirizzo IPv4
     # In IPv6 una sola casa ha una rete /64 intera
     return address if address.version == 4 else ip_network((address, 64), strict=False)
 
@@ -143,16 +145,32 @@ def session_token(request):
     return ""
 
 
-def count_login(address, change):
-    """Aggiunge o toglie un errore all'indirizzo. Falso se ne ha già fatti troppi"""
+def count_login(address):
+    """Conta un accesso, per ora come errore. Falso se l'indirizzo ne ha già fatti troppi"""
     now = time.time()
-    for old in [a for a, (_, end) in failed_logins.items() if end <= now]:
-        del failed_logins[old]
-    errors, end = failed_logins.get(address, (0, now + BLOCK_SECONDS))
-    if change > 0 and errors >= MAX_FAILED_LOGINS:
+    for old in [a for a, (*_, end) in logins.items() if end <= now]:
+        del logins[old]
+    total, errors, end = logins.get(address, (0, 0, now + BLOCK_SECONDS))
+    if total >= MAX_LOGINS or errors >= MAX_FAILED_LOGINS:
         return False
-    failed_logins[address] = max(0, errors + change), end
+    logins[address] = total + 1, errors + 1, end
     return True
+
+
+async def limited(request, function, *args):
+    """Esegue function, che calcola una password. Restituisce (risultato, errore da mostrare)"""
+    if hashes.locked():
+        return None, error(BUSY, 503)
+    address = client_address(request)
+    # L'errore si conta prima e si toglie a chi entra: tante richieste insieme non superano il limite
+    if address and not count_login(address):
+        return None, error("Troppi accessi da questa connessione: riprova tra 15 minuti.", 429)
+    async with hashes:
+        result = await run_in_threadpool(function, *args)
+    if result and address in logins:
+        total, errors, end = logins[address]
+        logins[address] = total, max(0, errors - 1), end
+    return result, None
 
 
 async def login(request):
@@ -162,17 +180,12 @@ async def login(request):
     user_id, password = fields[0].strip(), fields[1]
     # Un ID Telegram sta in 52 bit
     valid = user_id.isascii() and user_id.isdigit() and len(user_id) <= 16 and len(password) <= accounts.MAX_PASSWORD_LENGTH
-    if hashes.locked():
-        return error(BUSY, 503)
-    address, session = client_address(request), secrets.token_urlsafe(32)
-    # L'errore si conta prima e si toglie a chi entra: tante richieste insieme non superano il limite
-    if address and not count_login(address, 1):
-        return error("Troppi errori da questa connessione: riprova tra 15 minuti.", 429)
-    async with hashes:
-        if not valid or not await run_in_threadpool(accounts.check_password, int(user_id), password, session):
-            return error("ID o password non corretti. Dopo 5 errori l'accesso si blocca per 15 minuti.", 401)
-    if address:
-        count_login(address, -1)
+    session = secrets.token_urlsafe(32)
+    entered, refused = await limited(request, lambda: valid and accounts.check_password(int(user_id), password, session))
+    if refused:
+        return refused
+    if not entered:
+        return error("ID o password non corretti. Dopo 5 errori l'accesso si blocca per 15 minuti.", 401)
     return with_session(JSONResponse({"id": int(user_id)}), session)
 
 
@@ -183,11 +196,10 @@ async def set_password(request):
     problem = accounts.password_problem(fields[1])
     if problem:
         return error(problem)
-    if hashes.locked():
-        return error(BUSY, 503)
     session = secrets.token_urlsafe(32)
-    async with hashes:
-        user_id = await run_in_threadpool(accounts.set_password, *fields, session)
+    user_id, refused = await limited(request, accounts.set_password, *fields, session)
+    if refused:
+        return refused
     if user_id is None:
         return error("Il link è scaduto o è già stato usato. Scrivi /webapp al bot per averne uno nuovo.", 410)
     return with_session(JSONResponse({"id": user_id}), session)
@@ -332,8 +344,12 @@ def for_user(action, *names):
         if user_id is None:
             return error("Accesso scaduto: entra di nuovo.", 401)
         group = request.query_params.get("group")
-        if group is not None and (refused := await group_error(user_id, group)):
-            return refused
+        if group is not None:
+            if refused := await group_error(user_id, group):
+                return refused
+            # La verifica può durare secondi: intanto l'accesso può essere stato chiuso
+            if await run_in_threadpool(accounts.session_user, token) != user_id:
+                return error("Accesso scaduto: entra di nuovo.", 401)
         if fields is None:
             return error("Richiesta non valida.")
         try:

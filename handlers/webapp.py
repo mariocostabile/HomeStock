@@ -1,6 +1,7 @@
 """Il bot al servizio della web app: accesso, verifica di chi fa parte dei gruppi, liste da inviare"""
 import asyncio
 import logging
+import time
 
 from telegram import Chat, ChatMember, InlineKeyboardButton, InlineKeyboardMarkup, Update
 from telegram.error import BadRequest, Forbidden, TelegramError
@@ -58,7 +59,8 @@ def is_in_group(member):
 async def member_changed(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """Qualcuno è entrato o uscito: vale subito anche sul web"""
     change = update.chat_member
-    accounts.set_member(change.chat.id, change.new_chat_member.user.id, is_in_group(change.new_chat_member))
+    accounts.set_member(change.chat.id, change.new_chat_member.user.id, is_in_group(change.new_chat_member),
+                        int(change.date.timestamp()))
 
 
 async def bot_changed(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -74,6 +76,7 @@ async def bot_changed(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 
 async def check_member(bot, chat_id, user_id):
+    seen = int(time.time())
     try:
         member = is_in_group(await bot.get_chat_member(chat_id, user_id))
     except (BadRequest, Forbidden):
@@ -81,7 +84,7 @@ async def check_member(bot, chat_id, user_id):
     except TelegramError as e:
         logger.error(f"Appartenenza a un gruppo non verificata: {e}")
         return  # nel dubbio non si scrive nulla, e senza risposta non si entra
-    accounts.set_member(chat_id, user_id, member)
+    accounts.set_member(chat_id, user_id, member, seen)
 
 
 # --- RICHIESTE DELLA WEB APP ---
