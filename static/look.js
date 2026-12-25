@@ -5,20 +5,18 @@ const STYLES = {
   classico: "Classico", fumetto: "Fumetto", neon: "Neon", barattoli: "Barattoli",
   "fumetto-barattoli": "Fumetto + barattoli", caramella: "Caramella", calamite: "Calamite",
 };
-const look = { kitchen: false, dark: null, day: "classico", night: "classico", sound: true };
+const look = { kitchen: false, style: "", sound: true };
 try {
   Object.assign(look, JSON.parse(localStorage.getItem("look")));
 } catch { /* scelte illeggibili: si riparte da quelle iniziali */ }
-for (const moment of ["day", "night"]) if (!Object.hasOwn(STYLES, look[moment])) look[moment] = "classico";
-
-const systemDark = matchMedia("(prefers-color-scheme: dark)");
-const isDark = () => look.dark ?? systemDark.matches;
-const styleName = () => isDark() ? look.night : look.day;
+// Prima gli stili erano due, di giorno e di sera: resta quello che si vedeva
+look.style ||= look.dark ?? matchMedia("(prefers-color-scheme: dark)").matches ? look.night : look.day;
+if (!Object.hasOwn(STYLES, look.style)) look.style = "classico";
+for (const old of ["dark", "day", "night"]) delete look[old];
 
 function applyLook() {
   const root = document.documentElement;
-  root.dataset.style = styleName();
-  root.toggleAttribute("data-dark", isDark());
+  root.dataset.style = look.style;
   root.toggleAttribute("data-kitchen", look.kitchen);
   document.querySelector("meta[name=theme-color]").content = getComputedStyle(root).getPropertyValue("--page").trim();
 }
@@ -30,7 +28,6 @@ function setLook(changes) {
 }
 
 applyLook();
-systemDark.addEventListener("change", applyLook);
 
 // --- SUONI ---
 // Generati dal browser, uno diverso per stile. slide: quanto sale o scende la nota mentre suona
@@ -48,7 +45,7 @@ let audio = null;
 
 function play(kind) {
   if (!look.sound) return;
-  const { wave, volume, length, slide, [kind]: notes } = SOUNDS[styleName()];
+  const { wave, volume, length, slide, [kind]: notes } = SOUNDS[look.style];
   audio ??= new AudioContext();
   audio.resume();
   notes.forEach((note, i) => {

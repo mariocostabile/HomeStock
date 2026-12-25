@@ -753,6 +753,10 @@ class WebTest(unittest.TestCase):
         self.assertIn("manifest-src 'self'", policy)
         self.assertIn("img-src 'self'", policy)
 
+    def test_old_browsers_understand_the_page(self):
+        """Il tablet in cucina non conosce :has(): il menu finiva in fondo alla pagina."""
+        self.assertNotIn(":has(", self.browser().get("/style.css").text.split("*/", 1)[1])
+
     def test_page_works_without_the_final_slash(self):
         page = self.browser().get("/").text
         self.assertIn('src="/homestock/app.js"', page)

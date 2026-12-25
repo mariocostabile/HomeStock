@@ -11,21 +11,21 @@ function say(text, isError = false) {
   $("message").classList.toggle("error", isError);
 }
 
-// Prima di entrare le impostazioni non ci sono: qui si sceglie lo stile del momento, di giorno o di sera
+// Prima di entrare le impostazioni non ci sono: lo stile si sceglie anche qui
 function drawStyles() {
-  const moment = isDark() ? "night" : "day", list = $("restyle").querySelector("div");
-  list.replaceChildren(...Object.keys(STYLES).map(name => swatch(moment, name, () => {
-    setLook({ [moment]: name });
+  const list = $("restyle").querySelector("div");
+  list.replaceChildren(...swatches(name => {
+    setLook({ style: name });
     play("ok");
     for (const node of list.children) node.setAttribute("aria-pressed", String(node.dataset.style === name));
-  })));
+  }));
 }
 
-systemDark.addEventListener("change", drawStyles);
 $("restyle").addEventListener("toggle", () => $("restyle").scrollIntoView({ block: "nearest" }));
 
 function show(view, message = "") {
   for (const id of ["login", "choose", "home"]) $(id).hidden = id !== view;
+  document.body.dataset.view = view;
   $("restyle").hidden = !["login", "choose"].includes(view);
   drawStyles();
   if (view !== "home") {
@@ -300,12 +300,11 @@ function sendButtons(name) {
   const chat = link("💬 Invia su WhatsApp", whatsapp);
   chat.target = "_blank";
   chat.rel = "noopener noreferrer";
-  return [
+  return el("div", { className: "actions" },
     button("📤 Invia su Telegram", async () => {
       if (await act("send", { list: name })) say(`La lista arriva ${state.group === null ? "su Telegram" : "nel gruppo su Telegram"} tra qualche secondo.`);
-    }),
-    whatsapp ? chat : button("💬 Invia su WhatsApp", copy),
-  ];
+    }, "button"),
+    whatsapp ? chat : button("💬 Invia su WhatsApp", copy, "button"));
 }
 
 // --- SCHERMATE ---
@@ -341,8 +340,8 @@ function add(id) {
   const choice = el("select", { name: "category" }, state.categories.map(category =>
     el("option", { value: category.id, defaultSelected: String(category.id) === id }, category.name)));
   return ["Aggiungi prodotto", "#/products" + (id ? "/" + id : ""),
-    form("Aggiungi", [nameField("Nome"), el("label", {}, "Categoria", choice), countField("Quantità", "quantity"),
-      countField("Minimo da tenere in casa", "minimum")], async data => {
+    form("Aggiungi", [el("div", { className: "pair" }, nameField("Nome"), el("label", {}, "Categoria", choice)),
+      el("div", { className: "pair" }, countField("Quantità", "quantity"), countField("Minimo da tenere in casa", "minimum"))], async data => {
       if (await act("product/add", data)) go("#/products/" + data.category, `✅ ${data.name.trim()} aggiunto.`);
     })];
 }
@@ -382,7 +381,7 @@ function product(id, action) {
 }
 
 function categories() {
-  return ["Gestisci Categorie", "#/",
+  return ["Gestisci Categorie", look.kitchen ? "#/products" : "#/",
     form("Aggiungi", [nameField("➕ Nuova categoria")], async ({ name }) => {
       if (await act("category/add", { name })) go("#/categories", `✅ ${name.trim()} creata.`);
     }),
@@ -434,7 +433,7 @@ function inventory() {
   if (!state.products.length) return ["Inventario Completo", "#/", el("p", {}, "📦 Nessun prodotto trovato. Inizia ad aggiungere qualcosa!")];
   const results = el("div", { id: "results" });
   const show = look.kitchen ? cards : found => list(found.map(productRow));
-  const search = field("Cerca", { id: "search", type: "search", value: searched, required: false });
+  const search = field(look.kitchen ? "Nome del prodotto" : "Cerca", { id: "search", type: "search", value: searched, required: false });
   const update = target => {
     const matches = ({ name }) => name.toLowerCase().includes(searched.trim().toLowerCase());
     const groups = [{ id: "none", name: "Senza Categoria" }, ...state.categories]
@@ -445,7 +444,7 @@ function inventory() {
   };
   search.addEventListener("input", event => { searched = event.target.value; update($("results")); });
   update(results);
-  return ["Inventario Completo", "#/", search, results, sendButtons("inventory")];
+  return [look.kitchen ? "Cerca" : "Inventario Completo", "#/", search, results, sendButtons("inventory")];
 }
 
 // --- TABLET IN CUCINA ---
@@ -457,6 +456,7 @@ const listed = new Set();    // prodotti mostrati nella lista della spesa da qua
 function padLink(product, name, label, ...more) {
   const node = el("a", { href: `#/product/${product.id}/${name}`, className: "number" }, String(product[name]), ...more);
   node.setAttribute("aria-label", `${label}: ${product[name]}. Tocca per scriverla`);
+  node.toggleAttribute("data-long", product[name] > 99);
   return node;
 }
 
@@ -464,9 +464,9 @@ function card(product) {
   const [, label, state] = status(product);
   const node = el("li", { className: "card " + state }, fill(product),
     el("a", { href: "#/product/" + product.id, className: "name" }, el("span", {}, product.name), el("small", {}, label)),
+    stepButton(product, "quantity", product.name, -1, "less-" + product.id),
     padLink(product, "quantity", `${product.name}, quantità`, el("small", {}, `min ${product.minimum}`)),
-    stepButton(product, "quantity", product.name, 1, "more-" + product.id),
-    stepButton(product, "quantity", product.name, -1, "less-" + product.id));
+    stepButton(product, "quantity", product.name, 1, "more-" + product.id));
   node.dataset.key = product.id;
   return node;
 }
@@ -482,11 +482,13 @@ function board(id) {
     if (href === origin) node.setAttribute("aria-current", "true");
     return node;
   };
+  const edit = chip("✏️ Modifica", "#/categories");
+  edit.setAttribute("aria-label", "Modifica categorie");
   return ["Prodotti", "", el("div", { className: "chips" },
     state.categories.length ? chip("➕ Nuovo", "#/add" + (id && id !== "none" ? "/" + id : ""), "main") : null,
-    chip("🔍 Cerca", "#/inventory"), chip("Tutto", "#/products"),
+    chip("Tutto", "#/products"),
     inCategory("none").length ? chip("⚠️ Senza Categoria", "#/products/none") : null,
-    state.categories.map(({ id, name }) => chip(name, "#/products/" + id))),
+    state.categories.map(({ id, name }) => chip(name, "#/products/" + id)), edit),
     items.length ? cards(items) : el("p", { className: "soft" }, "Nessun prodotto.")];
 }
 
@@ -511,15 +513,13 @@ function keypad(product, name, back) {
 function more() {
   origin = "";
   return ["Altro", "", settings(),
-    el("div", { className: "actions" }, sendButtons("inventory")), installButton()];
+    sendButtons("inventory"), installButton()];
 }
 
 // --- PERSONALIZZAZIONE ---
 
 // Disegni fissi, scritti qui: è l'unico HTML inserito come tale
 const ICONS = {
-  sun: '<circle cx="12" cy="12" r="4.5" fill="currentColor" stroke="none"/><path d="M12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.3 5.3l1.4 1.4M17.3 17.3l1.4 1.4M5.3 18.7l1.4-1.4M17.3 6.7l1.4-1.4"/>',
-  moon: '<path d="M20 14.5A8.5 8.5 0 0 1 9.5 4 8.5 8.5 0 1 0 20 14.5z" fill="currentColor" stroke="none"/>',
   phone: '<rect x="6.5" y="2.5" width="11" height="19" rx="2.6"/><path d="M10.8 18.2h2.4"/>',
   tablet: '<rect x="2.5" y="5" width="19" height="13" rx="2.4"/><path d="M9 21.3h6"/>',
   sound: '<path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5z" fill="currentColor"/><path d="M15.5 9a4.2 4.2 0 0 1 0 6M18.2 6.5a7.8 7.8 0 0 1 0 11"/>',
@@ -544,8 +544,6 @@ function change(changes) {
 
 function settings() {
   return el("div", { className: "settings" },
-    toggle("dark", isDark() ? "Passa al giorno" : "Passa alla sera", `${isDark() ? "sera" : "giorno"}, ${STYLES[styleName()]}`,
-      isDark(), ["sun", "moon"], dark => change({ dark })),
     toggle("kitchen", look.kitchen ? "Torna alla modalità normale" : "Usa come tablet in cucina",
       look.kitchen ? "tablet in cucina" : "modalità normale", look.kitchen,
       ["phone", "tablet"], kitchen => {
@@ -561,7 +559,7 @@ function settings() {
     state.group !== null && !state.locked ? el("a", { href: "#/only", className: "button" }, "🔒 Togli il mio inventario da qui",
       el("small", {}, "Ora: si aprono tutti i tuoi inventari")) : null,
     state.locked ? el("p", { className: "soft" }, "🔒 Qui si apre solo questo gruppo. Per riavere il tuo inventario premi Esci e rientra.") : null,
-    link("🎨 Personalizzazione", "#/style"));
+    el("a", { href: "#/style", className: "button" }, "🎨 Cambia stile e suoni", el("small", {}, "Ora: " + STYLES[look.style])));
 }
 
 // Per il tablet lasciato in cucina: il blocco lo fa il server, e finisce solo con un nuovo accesso
@@ -587,23 +585,18 @@ function only() {
     }, "main")];
 }
 
-function swatch(moment, name, onclick) {
-  const node = button(STYLES[name], onclick, "swatch");
+const swatches = choose => Object.entries(STYLES).map(([name, title]) => {
+  const node = button(title, () => choose(name), "swatch");
   node.dataset.style = name;
-  node.toggleAttribute("data-dark", moment === "night");
-  node.setAttribute("aria-pressed", String(look[moment] === name));
+  node.setAttribute("aria-pressed", String(look.style === name));
   return node;
-}
+});
 
 function style() {
-  const choice = (label, moment) => el("section", {}, el("h2", {}, label), el("div", { className: "styles" },
-    Object.keys(STYLES).map(name => {
-      const node = swatch(moment, name, () => change({ [moment]: name, dark: moment === "night" }));
-      node.id = `${moment}-${name}`;
-      return node;
-    })));
-  return ["Personalizzazione", look.kitchen ? "#/more" : "#/", choice("☀️ Stile di giorno", "day"),
-    choice("🌙 Stile di sera", "night"), el("div", { className: "settings" },
+  const styles = swatches(style => change({ style }));
+  for (const node of styles) node.id = "style-" + node.dataset.style;
+  return ["Personalizzazione", look.kitchen ? "#/more" : "#/", el("div", { className: "styles" }, styles),
+    el("div", { className: "settings" },
       toggle("sound", look.sound ? "Spegni i suoni" : "Attiva i suoni", look.sound ? "accesi" : "spenti", look.sound, ["mute", "sound"],
         sound => change({ sound })))];
 }
@@ -639,7 +632,7 @@ function inventoryChoice() {
 
 // Nella modalità Tablet in cucina basta un tocco, e si resta nella sezione in cui si è
 function inventoryButtons(section) {
-  const hash = "#/" + (["shopping", "categories", "inventory"].includes(section) ? section : "products");
+  const hash = "#/" + (["shopping", "inventory"].includes(section) ? section : "products");
   return [{ id: null, title: "🏠 Personale" }, ...state.groups.map(({ id, title }) => ({ id, title: "👥 " + title }))]
     .map(({ id, title }) => {
       const node = button(title, () => {
@@ -659,7 +652,7 @@ const installButton = () => installer && button("📲 Installa HomeStock", async
   await installer.userChoice;
   installer = null;  // il browser permette di chiederlo una volta sola
   refresh();
-});
+}, "button");
 addEventListener("beforeinstallprompt", event => {
   event.preventDefault();
   installer = event;
@@ -667,7 +660,7 @@ addEventListener("beforeinstallprompt", event => {
 });
 
 const screens = { products, add, product, categories, category, shopping, inventory, more, style, only };
-const sections = { shopping: "shopping", categories: "categories", category: "categories", more: "more", style: "more", only: "more" };
+const sections = { shopping: "shopping", inventory: "inventory", more: "more", style: "more", only: "more" };
 
 // --- ANIMAZIONI ---
 // Un nodo sostituito non si può animare: se la schermata è la stessa si aggiorna solo ciò che è cambiato
