@@ -24,6 +24,7 @@
     <p id="message" role="alert"></p>
 
     <form id="login" hidden>
+      <p class="soft">Cosa c'è in casa e cosa manca</p>
       <label>ID Telegram
         <input name="id" inputmode="numeric" autocomplete="username" required>
       </label>
@@ -31,11 +32,11 @@
         <input name="password" type="password" autocomplete="current-password" required>
       </label>
       <button class="main">Entra</button>
-      <p>Prima volta o password dimenticata? Scrivi <b>/webapp</b> al bot su Telegram.</p>
+      <p class="soft">Prima volta o password dimenticata? Scrivi <b>/webapp</b> al bot su Telegram.</p>
     </form>
 
     <form id="choose" hidden>
-      <p>Scegli la password per entrare in HomeStock dal web.</p>
+      <p class="soft">Scegli la password per entrare in HomeStock dal web.</p>
       <label>ID Telegram
         <input name="id" autocomplete="username" readonly>
       </label>
@@ -56,6 +57,8 @@
       </ul>
       <button class="main">Salva ed entra</button>
     </form>
+
+    <button id="restyle" type="button" hidden></button>
 
     <div id="home" hidden></div>
 

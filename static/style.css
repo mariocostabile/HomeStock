@@ -233,12 +233,25 @@ button, .button, .tile, .list a, .card .name, .number, #rail a, #back { transiti
 }
 @media (max-height: 34rem) { #rail::before { display: none; } }
 
+/* Accesso e scelta della password: un riquadro col gatto che si affaccia */
+main:has(#login:not([hidden]), #choose:not([hidden])) { display: grid; align-content: center; max-width: 28rem; min-height: 100vh; padding-block: 1rem; }
+main:has(#login:not([hidden]), #choose:not([hidden])) header { flex-direction: column; }
+:root main:has(#login:not([hidden]), #choose:not([hidden])) #title::before { content: ""; display: block; width: 8rem; height: 7.7rem; margin: 0 auto .25rem;
+  background: url(cat.png) center / contain no-repeat; }
+main:has(#login:not([hidden]), #choose:not([hidden])) #title { margin: 0 0 .75rem; font-size: 2rem; text-align: center; }
+#login, #choose { padding: 1.5rem 1.25rem .75rem; border: 1px solid var(--line); border-radius: 1.25rem; background: var(--card); }
+#restyle { justify-self: center; width: auto; margin: 1rem 0 0; }
+#restyle small { display: block; color: var(--soft); }
+#login > p, #choose > p { margin: 0 0 1rem; text-align: center; }
+:is(#login, #choose) input { background: var(--page); }
+@media (max-height: 34rem) { :root main:has(#login:not([hidden]), #choose:not([hidden])) #title::before { display: none; } }
+
 /* Gatto accanto al nome, nel menu degli stili nuovi */
 :root:not([data-style=classico], [data-kitchen]) #back[hidden] ~ h1::before { content: ""; display: inline-block; width: 2.75rem; height: 2.6rem;
   margin-right: .6rem; background: url(cat.png) center / contain no-repeat; vertical-align: middle; }
 
 /* Calamite: foglietti appesi al frigorifero */
-[data-style=calamite] :is(.tile, .card, .list, .settings, .stepper) { border-color: transparent; border-radius: .3rem; box-shadow: 0 4px 9px #0004; }
+[data-style=calamite] :is(.tile, .card, .list, .settings, .stepper, #login, #choose) { border-color: transparent; border-radius: .3rem; box-shadow: 0 4px 9px #0004; }
 [data-style=calamite] :is(.tile, .card) { position: relative; }
 [data-style=calamite] :is(.tile, .card)::before { content: ""; position: absolute; top: -.6rem; left: calc(50% - .7rem); width: 1.4rem; height: 1.4rem;
   border-radius: 50%; background: radial-gradient(circle at 35% 30%, #fff9, transparent 40%), #d62828; box-shadow: 0 2px 4px #0006; pointer-events: none; }
@@ -254,7 +267,7 @@ button, .button, .tile, .list a, .card .name, .number, #rail a, #back { transiti
 
 /* Neon: insegne accese */
 [data-style=neon] #back[hidden] ~ h1 { color: var(--main); text-shadow: 0 0 5px color-mix(in srgb, var(--main) 40%, transparent); }
-[data-style=neon] :is(.tile, #rail [aria-current]) { border: 2px solid var(--main); box-shadow: 0 0 14px #ff4fd866, inset 0 0 16px #ff4fd826; }
+[data-style=neon] :is(.tile, #rail [aria-current], #login, #choose) { border: 2px solid var(--main); box-shadow: 0 0 14px #ff4fd866, inset 0 0 16px #ff4fd826; }
 [data-style=neon] #rail [aria-current] { background: #ff4fd826; color: var(--main); }
 [data-style=neon] .card { border: 3px solid var(--state); background: #0b0719; box-shadow: 0 0 18px color-mix(in srgb, var(--state) 50%, transparent),
   inset 0 0 24px color-mix(in srgb, var(--state) 16%, transparent); }
@@ -266,8 +279,8 @@ button, .button, .tile, .list a, .card .name, .number, #rail a, #back { transiti
 [data-style=neon] :is(button, .button, .tile, .number, nav a):active { box-shadow: 0 0 34px var(--main); }
 
 /* Fumetto: colori pieni, bordi neri, bottoni che si schiacciano sulla loro ombra */
-[data-style^=fumetto] :is(.tile, .card, .button, button:not(.quiet, .toggle, .swatch), nav a, .list, .settings, .stepper, .bar, input, select) { border: 3px solid #111; }
-[data-style^=fumetto] :is(.tile, .card, .button:not(.settings *), .settings, .list, nav a) { box-shadow: 4px 4px 0 #111; }
+[data-style^=fumetto] :is(.tile, .card, .button, button:not(.quiet, .toggle, .swatch), nav a, .list, .settings, .stepper, .bar, input, select, #login, #choose) { border: 3px solid #111; }
+[data-style^=fumetto] :is(.tile, .card, .button:not(.settings *), .settings, .list, nav a, #login, #choose) { box-shadow: 4px 4px 0 #111; }
 [data-style^=fumetto] .settings .button { border: 0; border-top: 3px solid #111; }
 [data-style^=fumetto] :is(.tile, .button, nav a):active { transform: translate(4px, 4px); box-shadow: 0 0 0 #111; }
 [data-style^=fumetto] .tile:nth-child(1) { --tint: #ff7ac6; }
@@ -298,7 +311,7 @@ button, .button, .tile, .list a, .card .name, .number, #rail a, #back { transiti
 [data-style=barattoli] .card .less { border-color: #fff; background: #ffffff26; }
 
 /* Caramella: bottoni gonfi */
-[data-style=caramella] :is(.tile, .card, nav a, .button, .stepper, .settings, .list) { border-color: transparent; border-radius: 1.75rem;
+[data-style=caramella] :is(.tile, .card, nav a, .button, .stepper, .settings, .list, #login, #choose) { border-color: transparent; border-radius: 1.75rem;
   box-shadow: 0 7px 16px #a78bd64d, inset 0 -5px 9px #c9b6ee55; }
 [data-style=caramella] .settings .button { border-radius: 0; box-shadow: none; }
 [data-style=caramella] .card { padding: 1.1rem; }
