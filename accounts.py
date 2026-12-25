@@ -6,8 +6,8 @@ import hashlib
 import hmac
 import os
 import secrets
-import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 
 import crypto
 import database
@@ -25,8 +25,9 @@ MIN_PASSWORD_LENGTH = 12
 MAX_PASSWORD_LENGTH = 200
 OBVIOUS = ("password", "homestock", "telegram", "qwerty", "12345")
 
-# Ogni impronta usa 16 MB e parecchia CPU: poche alla volta, il resto attende
-_hashing = threading.BoundedSemaphore(2)
+# Ogni impronta usa 16 MB e parecchia CPU: due alla volta, il resto attende.
+# Sempre gli stessi thread, perché ognuno trattiene la memoria che ha usato
+_hashing = ThreadPoolExecutor(2)
 
 
 def init_db():
@@ -90,8 +91,7 @@ def _token_hash(token):
 
 def _password_hash(password, salt=None):
     salt = salt or os.urandom(16)
-    with _hashing:
-        return salt + hashlib.scrypt(password.encode(), salt=salt, n=2 ** 14, r=8, p=1)
+    return salt + _hashing.submit(hashlib.scrypt, password.encode(), salt=salt, n=2 ** 14, r=8, p=1).result()
 
 
 # Confronto a vuoto per gli ID sconosciuti: stessa durata, così non si scopre chi è iscritto
@@ -128,13 +128,23 @@ def create_link(user_id):
     return token
 
 
-def set_password(token, password):
-    """Consuma il link e salva la password. Restituisce l'ID, o None se il link non vale più"""
+def _add_session(conn, user_id, session):
+    """Nella transazione che conferma l'account: un cambio di password o una cancellazione non può finire in mezzo"""
+    now = int(time.time())
+    conn.execute("DELETE FROM web_sessions WHERE expires <= ?", (now,))
+    conn.execute("INSERT INTO web_sessions (token, user_id, expires) VALUES (?, ?, ?)",
+                 (_token_hash(session), user_id, now + SESSION_SECONDS))
+
+
+def set_password(token, password, session=None):
+    """Consuma il link, salva la password e apre la sessione. Restituisce l'ID, o None se il link non vale più"""
+    # La pagina manda ID.segreto: l'ID che ha mostrato deve essere quello di chi ha chiesto il link
+    shown, dot, token = token.rpartition(".")
     now, link = int(time.time()), _token_hash(token)
     conn = database.get_connection()
-    valid = conn.execute("SELECT 1 FROM web_links WHERE token = ? AND expires > ?", (link, now)).fetchone()
+    valid = conn.execute("SELECT user_id FROM web_links WHERE token = ? AND expires > ?", (link, now)).fetchone()
     conn.close()
-    if not valid:
+    if not valid or (dot and shown != str(valid["user_id"])):
         return None
 
     password = _password_hash(password)
@@ -144,13 +154,15 @@ def set_password(token, password):
     if row:
         conn.execute("INSERT OR REPLACE INTO web_accounts (user_id, password) VALUES (?, ?)", (row["user_id"], password))
         conn.execute("DELETE FROM web_sessions WHERE user_id = ?", (row["user_id"],))
+        if session:
+            _add_session(conn, row["user_id"], session)
     conn.execute("COMMIT")
     conn.close()
     return row["user_id"] if row else None
 
 
-def check_password(user_id, password):
-    """Vero se la password è giusta e l'account non è bloccato"""
+def check_password(user_id, password, session=None):
+    """Vero se la password è giusta e l'account non è bloccato. Apre anche la sessione"""
     now = int(time.time())
     conn = _transaction()
     account = conn.execute("SELECT * FROM web_accounts WHERE user_id = ?", (user_id,)).fetchone()
@@ -161,6 +173,10 @@ def check_password(user_id, password):
         locked_until = now + LOCK_SECONDS if failures >= MAX_FAILURES else 0
         conn.execute("UPDATE web_accounts SET failures = ?, locked_until = ? WHERE user_id = ?",
                      (0 if locked_until else failures, locked_until, user_id))
+    else:
+        # Una scrittura anche qui, altrimenti la durata rivela chi è iscritto
+        conn.execute("INSERT INTO web_accounts (user_id, password) VALUES (-1, ?)", (_NOBODY,))
+        conn.execute("DELETE FROM web_accounts WHERE user_id = -1")
     conn.execute("COMMIT")
     conn.close()
 
@@ -173,20 +189,11 @@ def check_password(user_id, password):
     # Se intanto la password è cambiata, quella vecchia non vale più
     changed = conn.execute("UPDATE web_accounts SET failures = 0, locked_until = 0 WHERE user_id = ? AND password = ?",
                            (user_id, saved)).rowcount
+    if changed and session:
+        _add_session(conn, user_id, session)
     conn.execute("COMMIT")
     conn.close()
     return changed == 1
-
-
-def create_session(user_id):
-    now, token = int(time.time()), secrets.token_urlsafe(32)
-    conn = _transaction()
-    conn.execute("DELETE FROM web_sessions WHERE expires <= ?", (now,))
-    conn.execute("INSERT INTO web_sessions (token, user_id, expires) VALUES (?, ?, ?)",
-                 (_token_hash(token), user_id, now + SESSION_SECONDS))
-    conn.execute("COMMIT")
-    conn.close()
-    return token
 
 
 def session_user(token):
@@ -304,6 +311,8 @@ def user_groups(user_id):
     rows = conn.execute("SELECT chat_id, title FROM web_members JOIN web_groups USING (chat_id) "
                         "WHERE user_id = ? AND member = 1", (user_id,)).fetchall()
     conn.close()
+    for row in rows:
+        check_member(row["chat_id"], user_id)  # se la risposta è vecchia il bot verifica di nuovo
     return sorted(((row["chat_id"], crypto.decrypt(row["chat_id"], row["title"])) for row in rows),
                   key=lambda group: group[1].casefold())
 
