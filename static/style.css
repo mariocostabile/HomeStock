@@ -240,6 +240,8 @@ main:has(#login:not([hidden]), #choose:not([hidden])) header { flex-direction: c
   background: url(cat.png) center / contain no-repeat; }
 main:has(#login:not([hidden]), #choose:not([hidden])) #title { margin: 0 0 .75rem; font-size: 2rem; text-align: center; }
 #login, #choose { padding: 1.5rem 1.25rem .75rem; border: 1px solid var(--line); border-radius: 1.25rem; background: var(--card); }
+#restyle { justify-self: center; width: auto; margin: 1rem 0 0; }
+#restyle small { display: block; color: var(--soft); }
 #login > p, #choose > p { margin: 0 0 1rem; text-align: center; }
 :is(#login, #choose) input { background: var(--page); }
 @media (max-height: 34rem) { :root main:has(#login:not([hidden]), #choose:not([hidden])) #title::before { display: none; } }

@@ -11,8 +11,23 @@ function say(text, isError = false) {
   $("message").classList.toggle("error", isError);
 }
 
+// Sette stili, uno dopo l'altro: prima di entrare le impostazioni non ci sono
+const nextStyle = () => {
+  const names = Object.keys(STYLES);
+  return names[(names.indexOf(styleName()) + 1) % names.length];
+};
+const labelRestyle = () => $("restyle").replaceChildren("🎨 Passa a " + STYLES[nextStyle()], el("small", {}, "Ora: " + STYLES[styleName()]));
+
+$("restyle").addEventListener("click", () => {
+  setLook({ [isDark() ? "night" : "day"]: nextStyle() });
+  play("ok");
+  labelRestyle();
+});
+
 function show(view, message = "") {
   for (const id of ["login", "choose", "home"]) $(id).hidden = id !== view;
+  $("restyle").hidden = !["login", "choose"].includes(view);
+  labelRestyle();
   if (view !== "home") {
     $("title").textContent = document.title = "HomeStock";
     $("back").hidden = $("where").hidden = $("inventories").hidden = $("logout").hidden = true;
