@@ -47,7 +47,8 @@ def init_db():
     CREATE TABLE IF NOT EXISTS web_sessions (
         token BLOB PRIMARY KEY,
         user_id INTEGER NOT NULL,
-        expires INTEGER NOT NULL
+        expires INTEGER NOT NULL,
+        only_group INTEGER
     );
     CREATE TABLE IF NOT EXISTS web_requests (
         user_id INTEGER PRIMARY KEY,
@@ -69,10 +70,11 @@ def init_db():
     );
     ''')
     conn.close()
-    # Colonna aggiunta con i gruppi. In una transazione, perché bot e web app possono partire insieme
+    # Colonne aggiunte dopo. In una transazione, perché bot e web app possono partire insieme
     conn = _transaction()
-    if "chat_id" not in [column["name"] for column in conn.execute("PRAGMA table_info(web_requests)")]:
-        conn.execute("ALTER TABLE web_requests ADD COLUMN chat_id INTEGER")
+    for table, name in (("web_requests", "chat_id"), ("web_sessions", "only_group")):
+        if name not in [column["name"] for column in conn.execute(f"PRAGMA table_info({table})")]:
+            conn.execute(f"ALTER TABLE {table} ADD COLUMN {name} INTEGER")
     conn.execute("COMMIT")
     conn.close()
 
@@ -196,13 +198,27 @@ def check_password(user_id, password, session=None):
     return changed == 1
 
 
-def session_user(token):
-    """ID di chi ha la sessione, o None"""
+def open_session(token):
+    """(ID di chi ha la sessione, unico gruppo che può aprire o None). None se la sessione non c'è"""
     conn = database.get_connection()
-    row = conn.execute("SELECT user_id FROM web_sessions WHERE token = ? AND expires > ?",
+    row = conn.execute("SELECT user_id, only_group FROM web_sessions WHERE token = ? AND expires > ?",
                        (_token_hash(token), int(time.time()))).fetchone()
     conn.close()
-    return row["user_id"] if row else None
+    return tuple(row) if row else None
+
+
+def session_user(token):
+    """ID di chi ha la sessione, o None"""
+    session = open_session(token)
+    return session[0] if session else None
+
+
+def only_group(token, chat_id):
+    """Da ora la sessione apre solo questo gruppo. Per tornare indietro serve un nuovo accesso"""
+    conn = _transaction()
+    conn.execute("UPDATE web_sessions SET only_group = ? WHERE token = ?", (chat_id, _token_hash(token)))
+    conn.execute("COMMIT")
+    conn.close()
 
 
 def delete_session(token):
@@ -301,6 +317,7 @@ def move_group(old_id, new_id):
                      (new_id, crypto.encrypt(new_id, crypto.decrypt(old_id, row["title"]))))
         conn.execute("DELETE FROM web_groups WHERE chat_id = ?", (old_id,))
         conn.execute("UPDATE OR REPLACE web_members SET chat_id = ? WHERE chat_id = ?", (new_id, old_id))
+        conn.execute("UPDATE web_sessions SET only_group = ? WHERE only_group = ?", (new_id, old_id))
     conn.execute("COMMIT")
     conn.close()
 

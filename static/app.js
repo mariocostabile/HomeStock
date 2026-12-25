@@ -23,6 +23,7 @@ $("restyle").addEventListener("click", () => {
   play("ok");
   labelRestyle();
 });
+systemDark.addEventListener("change", labelRestyle);
 
 function show(view, message = "") {
   for (const id of ["login", "choose", "home"]) $(id).hidden = id !== view;
@@ -30,7 +31,8 @@ function show(view, message = "") {
   labelRestyle();
   if (view !== "home") {
     $("title").textContent = document.title = "HomeStock";
-    $("back").hidden = $("where").hidden = $("inventories").hidden = $("logout").hidden = true;
+    $("back").hidden = $("where").hidden = $("inventories").hidden = true;
+    $("logout").hidden = view !== "";  // se l'inventario non si apre si può sempre uscire
   }
   $("rail").hidden = view !== "home" || !look.kitchen;
   say(message, true);
@@ -114,8 +116,9 @@ async function load() {
       return go("#/", result.error);
     }
   }
-  if (result.error && state) return say(result.error, true);
+  if (result.error && state && !(state.locked && result.status === 403)) return say(result.error, true);
   if (result.error) {
+    state = null;
     show("", result.error);
     return setTimeout(load, FOLLOW);
   }
@@ -556,7 +559,33 @@ function settings() {
         navigate();
         $("kitchen").scrollIntoView({ block: "center" });
       }),
+    state.group !== null && !state.locked ? el("a", { href: "#/only", className: "button" }, "🔒 Togli il mio inventario da qui",
+      el("small", {}, "Ora: si aprono tutti i tuoi inventari")) : null,
+    state.locked ? el("p", { className: "soft" }, "🔒 Qui si apre solo questo gruppo. Per riavere il tuo inventario premi Esci e rientra.") : null,
     link("🎨 Personalizzazione", "#/style"));
+}
+
+// Per il tablet lasciato in cucina: il blocco lo fa il server, e finisce solo con un nuovo accesso
+function only() {
+  if (state.group === null || state.locked) return null;
+  const back = look.kitchen ? "#/more" : "#/";
+  return ["Togliere il tuo inventario da qui?", back,
+    el("p", {}, "Questo dispositivo aprirà solo l'inventario di ", el("b", {}, groupTitle()),
+      ". Il tuo inventario personale e gli altri gruppi non si vedranno più qui, ma non si cancella niente."),
+    el("ul", { className: "notes" }, [
+      ["🔑", "Per riaverli premi Esci e rientra con la password."],
+      ["🚫", "Non far salvare la password al browser, e cancellala se è già salvata: chiunque potrebbe uscire e rientrare al posto tuo."],
+      ["💬", "Non lasciare qui il tuo Telegram aperto: con /webapp si può cambiare la password ed entrare."],
+      ["👥", "Chi usa questo dispositivo può vedere e modificare tutto l'inventario del gruppo, a nome tuo."],
+      ["📱", "Vale solo qui: sugli altri tuoi dispositivi non cambia nulla."],
+    ].map(([icon, text]) => {
+      const mark = el("span", {}, icon);
+      mark.setAttribute("aria-hidden", "true");
+      return el("li", {}, mark, text);
+    })),
+    link("Annulla", back), button("🔒 Ho capito, togli il mio inventario", async () => {
+      if (await act("only", {})) go(back, `🔒 Qui ora si apre solo ${groupTitle()}. Ricorda: non salvare la password nel browser.`);
+    }, "main")];
 }
 
 function style() {
@@ -584,7 +613,8 @@ function menu() {
     mark.setAttribute("aria-hidden", "true");
     return el("a", { href, className: "tile" }, mark, text);
   };
-  return ["HomeStock", "", state.groups.length ? inventoryChoice() : null, el("nav", { className: "tiles" },
+  return ["HomeStock", "", state.locked ? el("p", { id: "locked" }, "👥 " + groupTitle())
+    : state.groups.length ? inventoryChoice() : null, el("nav", { className: "tiles" },
     tile("🛒", "Prodotti", "#/products"), tile("📂", "Categorie", "#/categories"),
     tile("🚨", "Lista Spesa", "#/shopping"), tile("📋", "Inventario", "#/inventory")),
     el("p", { className: "soft" }, state.group === null ? "Il tuo inventario personale. ID " + state.id
@@ -632,8 +662,8 @@ addEventListener("beforeinstallprompt", event => {
   if (state) refresh();
 });
 
-const screens = { products, add, product, categories, category, shopping, inventory, more, style };
-const sections = { shopping: "shopping", categories: "categories", category: "categories", more: "more", style: "more" };
+const screens = { products, add, product, categories, category, shopping, inventory, more, style, only };
+const sections = { shopping: "shopping", categories: "categories", category: "categories", more: "more", style: "more", only: "more" };
 
 // --- ANIMAZIONI ---
 // Un nodo sostituito non si può animare: se la schermata è la stessa si aggiorna solo ciò che è cambiato
@@ -668,6 +698,8 @@ function morph(parent, nodes) {
 
 let drawn = "";  // schermata disegnata
 
+const groupTitle = () => state.groups.find(({ id }) => id === state.group)?.title ?? "Gruppo";
+
 function render() {
   const [, name, id, action] = location.hash.split("/");
   const screen = Object.hasOwn(screens, name ?? "") ? screens[name](id, action) : menu();
@@ -681,11 +713,11 @@ function render() {
   $("back").href = back;
   // Il nome del gruppo non serve dove c'è già la scelta dell'inventario
   const main = look.kitchen ? name === "more" : !back;
-  const picking = look.kitchen && !back && name !== "more" && state.groups.length > 0;
+  const picking = look.kitchen && !back && name !== "more" && state.groups.length > 0 && !state.locked;
   $("where").hidden = picking || state.group === null || !look.kitchen && main;
   $("inventories").hidden = !picking;
   morph($("inventories"), picking ? inventoryButtons(name) : []);
-  $("where").textContent = "👥 " + (state.groups.find(({ id }) => id === state.group)?.title ?? "Gruppo");
+  $("where").textContent = "👥 " + groupTitle();
   $("logout").hidden = !main;
   for (const section of $("rail").children) {
     if (section.hash === "#/" + (sections[name] ?? "products")) section.setAttribute("aria-current", "true");
