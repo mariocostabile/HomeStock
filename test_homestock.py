@@ -9,6 +9,8 @@ import sqlite3
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -39,6 +41,7 @@ class FakeTelegram(BaseRequest):
     admins = []
     members = {}
     blocked_by = None
+    slow = None  # (chat, evento): i messaggi a quella chat aspettano l'evento
 
     def __init__(self, **kwargs):
         pass
@@ -55,6 +58,8 @@ class FakeTelegram(BaseRequest):
         name = url.rsplit("/", 1)[1]
         params = request_data.parameters if request_data else {}
         self.calls.append((name, params))
+        if self.slow and params.get("chat_id") == self.slow[0]:
+            await self.slow[1].wait()
         if "text" in params:  # Telegram rifiuta i messaggi con HTML non valido e mostra i tag di quelli senza HTML
             tags = re.findall(r"<(b|i|pre)>[^<>]*</\1>", params["text"])
             clean = re.sub(r"</?(b|i|pre)>", "", params["text"])
@@ -109,6 +114,7 @@ class BotTest(unittest.IsolatedAsyncioTestCase):
         FakeTelegram.admins = []
         FakeTelegram.members = {}
         FakeTelegram.blocked_by = None
+        FakeTelegram.slow = None
 
         runpy.run_path(str(Path(__file__).with_name("main.py")), run_name="__main__")
         self.app = captured[0]
@@ -1023,6 +1029,72 @@ class BotTest(unittest.IsolatedAsyncioTestCase):
         self.assertIn("Latte", sent[1])
         self.assertIn("🔴 <b>Sapone</b>: 0 (Min: 1)", sent[2])
         self.assertNotIn("Latte", sent[2])
+
+    async def test_long_list_does_not_delay_the_group_checks(self):
+        await self.open_group()
+        FakeTelegram.members = {1: "member"}
+        FakeTelegram.slow = 1, asyncio.Event()
+        self.addCleanup(FakeTelegram.slow[1].set)
+        accounts.request_list(1, 1, "inventory")
+        await self.app.post_init(self.app)
+        self.addAsyncCleanup(self.app.post_stop, self.app)
+        await asyncio.sleep(0.2)
+        self.assertIsNone(accounts.check_member(-100, 1))
+        await asyncio.sleep(1.2)
+        self.assertTrue(accounts.check_member(-100, 1))
+        FakeTelegram.slow[1].set()
+
+    # Chat contemporanee
+
+    async def test_slow_chat_delays_only_itself(self):
+        def update(user_id, text):
+            chat = Chat(user_id, "private")
+            message = Message(1, datetime.datetime.now(), chat, from_user=User(user_id, "X", False), text=text,
+                              entities=[MessageEntity("bot_command", 0, len(text))])
+            message.set_bot(self.app.bot)
+            return Update(1, message=message)
+
+        def answers(chat_id):
+            return [p["text"][:20] for name, p in FakeTelegram.calls if name == "sendMessage" and p["chat_id"] == chat_id]
+        await self.app.start()
+        self.addAsyncCleanup(self.app.stop)
+        FakeTelegram.calls.clear()
+        FakeTelegram.slow = 1, asyncio.Event()
+        self.addCleanup(FakeTelegram.slow[1].set)
+        for user_id, text in ((1, "/help"), (1, "/privacy"), (2, "/help")):
+            await self.app.update_queue.put(update(user_id, text))
+        await asyncio.sleep(0.2)
+        self.assertEqual((len(answers(1)), len(answers(2))), (1, 1))
+        first = answers(1)
+        FakeTelegram.slow[1].set()
+        await asyncio.sleep(0.2)
+        self.assertEqual(answers(1)[:1], first)  # nella stessa chat resta l'ordine
+        self.assertEqual(len(answers(1)), 2)
+
+    def test_reading_does_not_block_writing(self):
+        """Bot e web app usano insieme lo stesso file"""
+        reader = sqlite3.connect(database.DB_NAME)
+        self.addCleanup(reader.close)
+        reader.execute("BEGIN")
+        reader.execute("SELECT * FROM prodotti").fetchall()
+        start = time.monotonic()
+        self.assertTrue(database.step_product(1, 1, "quantita", 1))
+        self.assertLess(time.monotonic() - start, 1)
+
+    def test_database_changes_mode_even_while_the_web_app_uses_it(self):
+        web = sqlite3.connect(database.DB_NAME, check_same_thread=False)
+        self.addCleanup(web.close)
+        web.execute("PRAGMA journal_mode = DELETE")
+        web.execute("BEGIN")
+        web.execute("SELECT * FROM prodotti").fetchall()
+        timer = threading.Timer(0.3, web.rollback)
+        timer.start()
+        database.init_db()
+        timer.join()
+        conn = database.get_connection()
+        self.assertEqual(conn.execute("PRAGMA journal_mode").fetchone()[0], "wal")
+        conn.close()
+        self.assertEqual(database.get_products(1)[0]["nome"], "Latte")
 
     async def test_delete_all_data_removes_web_access(self):
         session = "sessione di 1"

@@ -6,6 +6,7 @@ ogni query deve quindi filtrare anche per owner_id.
 I nomi sono cifrati: si leggono con read_rows e si scrivono con crypto.encrypt.
 """
 import sqlite3
+import time
 
 from cryptography.exceptions import InvalidTag
 
@@ -22,6 +23,8 @@ class Refused(Exception):
 def get_connection():
     conn = sqlite3.connect(DB_NAME)
     conn.row_factory = sqlite3.Row
+    # Con WAL il disco si aspetta di rado. Se va via la corrente si perdono al più le ultime modifiche, non il file
+    conn.execute("PRAGMA synchronous = NORMAL")
     return conn
 
 def read_rows(cursor):
@@ -84,6 +87,14 @@ def encrypt_old_names(conn):
 
 def init_db():
     conn = get_connection()
+    # Bot e web app usano lo stesso file: così chi legge non ferma chi scrive. Resta scritto nel file.
+    # Per una copia serve il comando di backup di SQLite: accanto al database c'è anche il file -wal
+    for _ in range(50):
+        try:
+            if conn.execute("PRAGMA journal_mode = WAL").fetchone()[0] == "wal":
+                break
+        except sqlite3.OperationalError:  # solo la prima volta, se la web app sta usando il file. Alla peggio si riprova al riavvio
+            time.sleep(0.1)
     cursor = conn.cursor()
 
     # Tabella Categorie
@@ -127,6 +138,7 @@ def delete_all_data(owner_id):
     conn.execute("DELETE FROM prodotti WHERE owner_id = ?", (owner_id,))
     conn.execute("DELETE FROM categorie WHERE owner_id = ?", (owner_id,))
     conn.commit()
+    conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")  # subito anche nel file principale
     conn.close()
 
 def move_owner(old_id, new_id):

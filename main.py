@@ -1,9 +1,11 @@
 import asyncio
 import os
 import logging
+from weakref import WeakValueDictionary
+
 from telegram import Update
 from telegram.ext import (
-    ApplicationBuilder, CommandHandler, CallbackQueryHandler, ChatMemberHandler,
+    ApplicationBuilder, BaseUpdateProcessor, CommandHandler, CallbackQueryHandler, ChatMemberHandler,
     ConversationHandler, MessageHandler, filters, ContextTypes
 )
 from telegram.error import NetworkError
@@ -26,6 +28,26 @@ logging.getLogger("httpx").setLevel(logging.WARNING)
 logging.getLogger("telegram").setLevel(logging.WARNING)
 
 logger = logging.getLogger(__name__)
+
+MAX_UPDATES = 256  # aggiornamenti in corso insieme, tra tutte le chat
+
+
+class OneAtATimePerChat(BaseUpdateProcessor):
+    """Una chat lenta fa aspettare solo se stessa. I suoi aggiornamenti restano in ordine, come serve a ConversationHandler"""
+    def __init__(self):
+        super().__init__(MAX_UPDATES)
+        self.locks = WeakValueDictionary()  # quelli che nessuno usa spariscono da soli
+
+    async def do_process_update(self, update, coroutine):
+        chat = update.effective_chat
+        async with self.locks.setdefault(chat and chat.id, asyncio.Lock()):
+            await coroutine
+
+    async def initialize(self):
+        pass
+
+    async def shutdown(self):
+        pass
 
 
 async def global_error_handler(update: object, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -56,7 +78,7 @@ if __name__ == '__main__':
     # --- CONFIGURAZIONE RETE ---
     # Impostiamo i timeout per rendere il bot più tollerante alle reti mobili
     trequest = HTTPXRequest(
-        connection_pool_size=8,
+        connection_pool_size=MAX_UPDATES,
         read_timeout=30,
         write_timeout=30,
         connect_timeout=30,
@@ -68,6 +90,7 @@ if __name__ == '__main__':
         ApplicationBuilder()
         .token(config.TOKEN)
         .request(trequest)
+        .concurrent_updates(OneAtATimePerChat())
         .post_init(start_web_requests)
         .post_stop(stop_web_requests)
         .build()

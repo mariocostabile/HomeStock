@@ -94,10 +94,15 @@ async def send_list(bot, chat_id, name):
 
 
 async def serve_requests(bot):
+    lists = set()  # senza un riferimento Python può eliminare un invio a metà
     while True:
         try:
-            await asyncio.gather(*(check_member(bot, *check) for check in accounts.take_checks()),
-                                 *(send_list(bot, *request) for request in accounts.take_requests()))
+            # Le liste in sottofondo: una lunga non fa aspettare chi sta aprendo un gruppo
+            for request in accounts.take_requests():
+                task = asyncio.create_task(send_list(bot, *request))
+                lists.add(task)
+                task.add_done_callback(lists.discard)
+            await asyncio.gather(*(check_member(bot, *check) for check in accounts.take_checks()))
         except Exception:
             logger.exception("Errore nelle richieste della web app")
         await asyncio.sleep(1)
