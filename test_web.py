@@ -41,7 +41,7 @@ class WebTest(unittest.TestCase):
         clock = mock.patch.object(accounts.time, "time", lambda: self.now)
         clock.start()
         self.addCleanup(clock.stop)
-        web.failed_logins.clear()
+        web.logins.clear()
 
     def browser(self):
         return TestClient(web.app, base_url=ORIGIN, headers={"Origin": ORIGIN})
@@ -229,7 +229,7 @@ class WebTest(unittest.TestCase):
         def login(address, user_id="8", password="sbagliata!!"):
             return self.browser().post("/api/login", json={"id": user_id, "password": password},
                                        headers={"X-Forwarded-For": address}).status_code
-        for _ in range(web.MAX_FAILED_LOGINS + 1):  # chi entra davvero non consuma tentativi
+        for _ in range(web.MAX_FAILED_LOGINS + 1):  # chi entra davvero non fa errori
             self.assertEqual(login("203.0.113.5", "7", PASSWORD), 200)
         for blocked, same, other in (("203.0.113.5", "203.0.113.5", "203.0.113.6"),
                                      ("2001:db8:1:2::1", "2001:db8:1:2:ffff::9", "2001:db8:1:3::1")):
@@ -243,7 +243,32 @@ class WebTest(unittest.TestCase):
         self.now += web.BLOCK_SECONDS
         self.assertEqual(login("203.0.113.5", "7", PASSWORD), 200)
         self.assertEqual(login("203.0.113.5"), 401)
-        self.assertEqual(len(web.failed_logins), 1)  # gli indirizzi vecchi non restano in memoria
+        self.assertEqual(len(web.logins), 1)  # gli indirizzi vecchi non restano in memoria
+
+    def test_correct_logins_are_limited_too(self):
+        """Altrimenti chi ha un account suo può occupare di continuo i posti di tutti"""
+        self.register()
+
+        def login(address):
+            return self.browser().post("/api/login", json={"id": "7", "password": PASSWORD},
+                                       headers={"X-Forwarded-For": address})
+        with mock.patch.object(web, "MAX_LOGINS", 3):
+            self.assertEqual([login("203.0.113.5").status_code for _ in range(4)], [200] * 3 + [429])
+            self.assertIn("15 minuti", login("203.0.113.5").json()["error"])
+            token = accounts.create_link(8)
+            choose = {"token": token, "password": PASSWORD}
+            blocked = self.browser().post("/api/password", json=choose, headers={"X-Forwarded-For": "203.0.113.5"})
+            self.assertEqual(blocked.status_code, 429)
+            self.assertEqual(login("203.0.113.6").status_code, 200)
+        self.assertEqual(accounts.set_password(token, PASSWORD), 8)
+
+    def test_every_form_of_an_address(self):
+        def address(text):
+            return web.client_address(mock.Mock(headers={"x-forwarded-for": text}))
+        self.assertEqual(address("::ffff:203.0.113.5"), address("203.0.113.5"))
+        self.assertNotEqual(address("::ffff:203.0.113.5"), address("::ffff:203.0.113.6"))
+        self.assertEqual(address("2001:db8:1:2::1"), address("2001:db8:1:2:ffff::9"))
+        self.assertIsNone(address(""))
 
     def test_unfinished_requests_are_closed(self):
         async def silent():
@@ -276,6 +301,23 @@ class WebTest(unittest.TestCase):
             asyncio.run(call)
             self.assertEqual(sent[0]["status"], status)
         self.assertEqual(database.get_categories(-100) + database.get_categories(7), [])
+
+    def test_access_closed_while_waiting_for_the_bot(self):
+        accounts.save_group(-100, "Coinquilini")
+        browser = self.register()
+
+        def answer():
+            while not accounts.take_checks():
+                time.sleep(0.02)
+            accounts.delete_account(7)
+            accounts.check_member(-100, 7)
+            accounts.set_member(-100, 7, True)
+        thread = threading.Thread(target=answer)
+        thread.start()
+        response = browser.post("/api/category/add?group=-100", json={"name": "Tardi"})
+        thread.join()
+        self.assertEqual(response.status_code, 401)
+        self.assertEqual(database.get_categories(-100), [])
 
     def test_link_opens_only_the_account_it_shows(self):
         token = accounts.create_link(8)
@@ -579,6 +621,20 @@ class WebTest(unittest.TestCase):
         browser.get("/api/inventory")
         time.sleep(0.2)
         self.assertEqual(browser.get("/api/inventory").json()["groups"], [])
+
+    def test_old_answer_does_not_undo_a_departure(self):
+        accounts.save_group(-100, "Coinquilini")
+        accounts.check_member(-100, 7)
+        seen = self.now
+        self.now += 2
+        accounts.set_member(-100, 7, False)
+        accounts.set_member(-100, 7, True, seen)  # risposta partita prima dell'uscita, arrivata dopo
+        self.assertFalse(accounts.check_member(-100, 7))
+        self.now += 1
+        accounts.set_member(-100, 7, True, self.now)  # rientrato davvero
+        self.assertTrue(accounts.check_member(-100, 7))
+        accounts.set_member(-100, 7, False, seen)  # nel dubbio si resta fuori
+        self.assertFalse(accounts.check_member(-100, 7))
 
     def test_nobody_enters_while_the_bot_is_off(self):
         accounts.save_group(-100, "Coinquilini")

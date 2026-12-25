@@ -29,6 +29,7 @@ import constants
 import crypto
 import database
 import utils
+from handlers import webapp
 
 USER = User(1, "Test", False)
 CHAT = Chat(1, "private")
@@ -1045,6 +1046,34 @@ class BotTest(unittest.IsolatedAsyncioTestCase):
         FakeTelegram.slow[1].set()
 
     # Chat contemporanee
+
+    async def test_removed_member_stays_out_despite_a_late_answer(self):
+        await self.open_group()
+        accounts.check_member(-100, 1)
+        FakeTelegram.members = {1: "member"}
+        FakeTelegram.slow = -100, asyncio.Event()
+        self.addCleanup(FakeTelegram.slow[1].set)
+        check = asyncio.create_task(webapp.check_member(self.app.bot, -100, 1))
+        await asyncio.sleep(1.1)  # le ore di Telegram sono al secondo
+        now = datetime.datetime.now(datetime.timezone.utc)
+        await self.app.process_update(Update(1, chat_member=ChatMemberUpdated(
+            self.GROUP, USER, now, ChatMemberMember(USER), ChatMemberLeft(USER))))
+        FakeTelegram.slow[1].set()
+        await check
+        self.assertFalse(accounts.check_member(-100, 1))
+
+    async def test_two_products_added_in_two_chats_do_not_mix(self):
+        group = Chat(-100, "group", title="Coinquilini")
+        database.add_category(-100, "Dispensa")
+        await self.tap("add_prod_start")
+        await self.tap("sel_cat_1")
+        await self.tap("add_prod_start", chat=group)
+        await self.tap("sel_cat_2", chat=group)
+        for text, chat in (("Pane", group), ("Segreto", CHAT), ("3", group), ("7", CHAT), ("1", group), ("2", CHAT)):
+            await self.write(text, chat=chat)
+        self.assertEqual([(p["nome"], p["quantita"], p["soglia_minima"]) for p in database.get_products(-100)], [("Pane", 3, 1)])
+        self.assertEqual([(p["nome"], p["quantita"], p["soglia_minima"]) for p in database.get_products(1)],
+                         [("Latte", 2, 1), ("Segreto", 7, 2)])
 
     async def test_slow_chat_delays_only_itself(self):
         def update(user_id, text):

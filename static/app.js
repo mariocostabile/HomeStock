@@ -89,7 +89,8 @@ async function load() {
   const result = await call("inventory", undefined, group);
   if (result.status === 401) return show("login");
   if (state?.group !== before) return;  // nel frattempo si è aperto un altro inventario
-  if (result.error && group !== null && (!state || result.status === 403)) {
+  // Il tablet in cucina aspetta il suo gruppo: l'inventario personale lo cambierebbero gli altri senza accorgersene
+  if (result.error && group !== null && (result.status === 403 || !state && !look.kitchen)) {
     if (result.status === 403) remember(null);
     const own = await call("inventory", undefined, null);
     if (!own.error) {
@@ -98,7 +99,11 @@ async function load() {
       return go("#/", result.error);
     }
   }
-  if (result.error) return state ? say(result.error, true) : show("", result.error);
+  if (result.error && state) return say(result.error, true);
+  if (result.error) {
+    show("", result.error);
+    return setTimeout(load, FOLLOW);
+  }
   if (waiting) return;
   state = result;
   if ($("home").hidden) {
@@ -782,9 +787,8 @@ $("logout").addEventListener("click", async () => {
   if (result.error) return say(result.error, true);
   state = null;
   remember(null);
-  $("home").replaceChildren();
-  drawn = "";
-  show("login");
+  history.replaceState(null, "", "#/");
+  location.reload();  // non resta nulla dell'inventario di chi è uscito
 });
 
 if (token) {

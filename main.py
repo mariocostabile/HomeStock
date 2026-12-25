@@ -5,7 +5,7 @@ from weakref import WeakValueDictionary
 
 from telegram import Update
 from telegram.ext import (
-    ApplicationBuilder, BaseUpdateProcessor, CommandHandler, CallbackQueryHandler, ChatMemberHandler,
+    ApplicationBuilder, BaseUpdateProcessor, CallbackContext, CommandHandler, CallbackQueryHandler, ChatMemberHandler,
     ConversationHandler, MessageHandler, filters, ContextTypes
 )
 from telegram.error import NetworkError
@@ -50,6 +50,14 @@ class OneAtATimePerChat(BaseUpdateProcessor):
         pass
 
 
+class ContextPerChat(CallbackContext):
+    """La libreria tiene un solo user_data per utente: ciò che si scrive in privato finirebbe nel gruppo"""
+    @property
+    def user_data(self):
+        data = super().user_data
+        return None if data is None else data.setdefault(self._chat_id, {})
+
+
 async def global_error_handler(update: object, context: ContextTypes.DEFAULT_TYPE) -> None:
     """Registra l'errore senza fermare il bot: se cade la rete, la libreria ritenta da sola."""
     # NetworkError comprende anche le richieste rifiutate da Telegram: basta il messaggio
@@ -91,6 +99,7 @@ if __name__ == '__main__':
         .token(config.TOKEN)
         .request(trequest)
         .concurrent_updates(OneAtATimePerChat())
+        .context_types(ContextTypes(context=ContextPerChat))
         .post_init(start_web_requests)
         .post_stop(stop_web_requests)
         .build()

@@ -346,10 +346,14 @@ def take_checks():
     return [tuple(row) for row in rows]
 
 
-def set_member(chat_id, user_id, member):
-    """Risposta di Telegram. Chi non ha mai aperto il gruppo sul web non viene salvato"""
+def set_member(chat_id, user_id, member, seen=None):
+    """Risposta di Telegram, vera all'ora seen. Chi non ha mai aperto il gruppo sul web non viene salvato.
+
+    Un sì non sostituisce una risposta più recente: chi è appena uscito rientrerebbe. Un no vale sempre."""
+    now = int(time.time())
+    seen = now if seen is None else seen
     conn = database.get_connection()
-    conn.execute("UPDATE web_members SET member = ?, checked = ? WHERE chat_id = ? AND user_id = ?",
-                 (member, int(time.time()), chat_id, user_id))
+    conn.execute("UPDATE web_members SET member = ?, checked = ? WHERE chat_id = ? AND user_id = ? AND (NOT ? OR checked < ?)",
+                 (member, seen if member else now, chat_id, user_id, member, seen))
     conn.commit()
     conn.close()
