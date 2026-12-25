@@ -509,14 +509,13 @@ const ICONS = {
   mute: '<path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5z" fill="currentColor"/><path d="M16 9.5l5 5M21 9.5l-5 5"/>',
 };
 
-// Interruttore: l'icona nel pallino cambia insieme allo stato
-function toggle(id, label, detail, on, [offIcon, onIcon], change) {
+// Il testo dice cosa succede toccando, now e il pallino com'è adesso
+function toggle(id, action, now, on, [offIcon, onIcon], change) {
   const knob = el("span", { className: "knob" });
   knob.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true">${ICONS[on ? onIcon : offIcon]}</svg>`;
   const node = el("button", { type: "button", id, className: "toggle", onclick: () => change(!on) },
-    el("span", {}, label, el("small", {}, detail)), el("span", { className: "track" }, knob));
-  node.setAttribute("role", "switch");
-  node.setAttribute("aria-checked", String(on));
+    el("span", {}, action, el("small", {}, "Ora: " + now)), el("span", { className: "track" }, knob));
+  node.toggleAttribute("data-on", on);
   return node;
 }
 
@@ -528,10 +527,10 @@ function change(changes) {
 
 function settings() {
   return el("div", { className: "settings" },
-    toggle("dark", "Aspetto", `${isDark() ? "Sera" : "Giorno"}: ${STYLES[styleName()]}`, isDark(), ["sun", "moon"],
-      dark => change({ dark })),
-    toggle("kitchen", look.kitchen ? "Tablet in cucina" : "Modalità normale",
-      look.kitchen ? "Schermo fisso con bottoni grandi" : "Tocca per usarlo come tablet fisso in cucina", look.kitchen,
+    toggle("dark", isDark() ? "Passa al giorno" : "Passa alla sera", `${isDark() ? "sera" : "giorno"}, ${STYLES[styleName()]}`,
+      isDark(), ["sun", "moon"], dark => change({ dark })),
+    toggle("kitchen", look.kitchen ? "Torna alla modalità normale" : "Usa come tablet in cucina",
+      look.kitchen ? "tablet in cucina" : "modalità normale", look.kitchen,
       ["phone", "tablet"], kitchen => {
         setLook({ kitchen });
         play("ok");
@@ -557,7 +556,7 @@ function style() {
     })));
   return ["Personalizzazione", look.kitchen ? "#/more" : "#/", choice("☀️ Stile di giorno", "day"),
     choice("🌙 Stile di sera", "night"), el("div", { className: "settings" },
-      toggle("sound", "Suoni", look.sound ? "Uno diverso per ogni stile" : "Spenti", look.sound, ["mute", "sound"],
+      toggle("sound", look.sound ? "Spegni i suoni" : "Attiva i suoni", look.sound ? "accesi" : "spenti", look.sound, ["mute", "sound"],
         sound => change({ sound })))];
 }
 

@@ -120,11 +120,11 @@ button:disabled { opacity: .55; cursor: default; }
 .knob { transition: transform .4s cubic-bezier(.3, 1.6, .5, 1), color .2s; display: grid; place-items: center; width: 2.1rem; height: 2.1rem; border-radius: 50%; background: #fff; color: #70777f;
   box-shadow: 0 2px 5px #0005; }
 .knob svg { width: 1.4rem; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
-[aria-checked=true] .track { background: #1f8a4c; }
-[aria-checked=true] .knob { transform: translateX(1.75rem); color: #1f8a4c; }
+[data-on] .track { background: #1f8a4c; }
+[data-on] .knob { transform: translateX(1.75rem); color: #1f8a4c; }
 #dark .knob { color: #b45f00; }
-#dark[aria-checked=true] .track { background: #5e5ce6; }
-#dark[aria-checked=true] .knob { color: #5e5ce6; }
+#dark[data-on] .track { background: #5e5ce6; }
+#dark[data-on] .knob { color: #5e5ce6; }
 
 /* Scelta dello stile: ogni bottone usa i colori del suo stile */
 .styles { display: grid; grid-template-columns: repeat(auto-fit, minmax(8rem, 1fr)); gap: .75rem; }
