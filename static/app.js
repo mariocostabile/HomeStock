@@ -11,24 +11,23 @@ function say(text, isError = false) {
   $("message").classList.toggle("error", isError);
 }
 
-// Sette stili, uno dopo l'altro: prima di entrare le impostazioni non ci sono
-const nextStyle = () => {
-  const names = Object.keys(STYLES);
-  return names[(names.indexOf(styleName()) + 1) % names.length];
-};
-const labelRestyle = () => $("restyle").replaceChildren("🎨 Passa a " + STYLES[nextStyle()], el("small", {}, "Ora: " + STYLES[styleName()]));
+// Prima di entrare le impostazioni non ci sono: qui si sceglie lo stile del momento, di giorno o di sera
+function drawStyles() {
+  const moment = isDark() ? "night" : "day", list = $("restyle").querySelector("div");
+  list.replaceChildren(...Object.keys(STYLES).map(name => swatch(moment, name, () => {
+    setLook({ [moment]: name });
+    play("ok");
+    for (const node of list.children) node.setAttribute("aria-pressed", String(node.dataset.style === name));
+  })));
+}
 
-$("restyle").addEventListener("click", () => {
-  setLook({ [isDark() ? "night" : "day"]: nextStyle() });
-  play("ok");
-  labelRestyle();
-});
-systemDark.addEventListener("change", labelRestyle);
+systemDark.addEventListener("change", drawStyles);
+$("restyle").addEventListener("toggle", () => $("restyle").scrollIntoView({ block: "nearest" }));
 
 function show(view, message = "") {
   for (const id of ["login", "choose", "home"]) $(id).hidden = id !== view;
   $("restyle").hidden = !["login", "choose"].includes(view);
-  labelRestyle();
+  drawStyles();
   if (view !== "home") {
     $("title").textContent = document.title = "HomeStock";
     $("back").hidden = $("where").hidden = $("inventories").hidden = true;
@@ -588,14 +587,19 @@ function only() {
     }, "main")];
 }
 
+function swatch(moment, name, onclick) {
+  const node = button(STYLES[name], onclick, "swatch");
+  node.dataset.style = name;
+  node.toggleAttribute("data-dark", moment === "night");
+  node.setAttribute("aria-pressed", String(look[moment] === name));
+  return node;
+}
+
 function style() {
   const choice = (label, moment) => el("section", {}, el("h2", {}, label), el("div", { className: "styles" },
-    Object.entries(STYLES).map(([name, title]) => {
-      const node = button(title, () => change({ [moment]: name, dark: moment === "night" }), "swatch");
+    Object.keys(STYLES).map(name => {
+      const node = swatch(moment, name, () => change({ [moment]: name, dark: moment === "night" }));
       node.id = `${moment}-${name}`;
-      node.dataset.style = name;
-      node.toggleAttribute("data-dark", moment === "night");
-      node.setAttribute("aria-pressed", String(look[moment] === name));
       return node;
     })));
   return ["Personalizzazione", look.kitchen ? "#/more" : "#/", choice("☀️ Stile di giorno", "day"),

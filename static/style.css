@@ -245,8 +245,12 @@ main:has(#login:not([hidden]), #choose:not([hidden])) header { flex-direction: c
   background: url(cat.png) center / contain no-repeat; }
 main:has(#login:not([hidden]), #choose:not([hidden])) #title { margin: 0 0 .75rem; font-size: 2rem; text-align: center; }
 #login, #choose { padding: 1.5rem 1.25rem .75rem; border: 1px solid var(--line); border-radius: 1.25rem; background: var(--card); }
-#restyle { justify-self: center; width: auto; margin: 1rem 0 0; }
-#restyle small { display: block; color: var(--soft); }
+#restyle { margin: 1rem 0 0; }
+#restyle summary { width: fit-content; margin: 0 auto; list-style: none; }
+#restyle summary::-webkit-details-marker { display: none; }
+#restyle .styles { grid-template-columns: repeat(auto-fit, minmax(6rem, 1fr)); gap: .5rem; margin-top: .75rem; }
+#restyle .swatch { min-height: 3.5rem; padding: .3rem; font-size: .9rem; line-height: 1.2; }
+#restyle .swatch[aria-pressed=true] { outline-width: 3px; outline-offset: -6px; }
 #login > p, #choose > p { margin: 0 0 1rem; text-align: center; }
 :is(#login, #choose) input { background: var(--page); }
 @media (max-height: 34rem) { :root main:has(#login:not([hidden]), #choose:not([hidden])) #title::before { display: none; } }
