@@ -768,12 +768,14 @@ document.addEventListener("visibilitychange", () => {
 // --- AVVIO ---
 
 // Il link del bot è .../#ID.segreto: ciò che segue # non arriva al server, e qui sparisce dalla cronologia
-const [id, token] = location.hash.startsWith("#/") ? [] : location.hash.slice(1).split(".");
+const invite = location.hash.startsWith("#/") ? "" : location.hash.slice(1);
+const [id, token] = invite.split(".");
 if (token) history.replaceState(null, "", location.pathname);
 
 onSubmit($("login"), ({ id, password }) => call("login", { id, password }));
+// Tutto il link, non solo il segreto: il server controlla che l'ID mostrato sia quello giusto
 onSubmit($("choose"), ({ password, repeat }) =>
-  password === repeat ? call("password", { token, password }) : { error: "Le due password sono diverse." });
+  password === repeat ? call("password", { token: invite, password }) : { error: "Le due password sono diverse." });
 
 $("logout").addEventListener("click", async () => {
   const result = await call("logout", {});

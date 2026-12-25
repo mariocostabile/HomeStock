@@ -1,9 +1,13 @@
 """Prova la web app con un database temporaneo: python -m unittest"""
+import asyncio
+import hashlib
+import json
 import os
 import subprocess
 import sys
 import tempfile
 import threading
+import time
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -37,6 +41,7 @@ class WebTest(unittest.TestCase):
         clock = mock.patch.object(accounts.time, "time", lambda: self.now)
         clock.start()
         self.addCleanup(clock.stop)
+        web.failed_logins.clear()
 
     def browser(self):
         return TestClient(web.app, base_url=ORIGIN, headers={"Origin": ORIGIN})
@@ -61,6 +66,20 @@ class WebTest(unittest.TestCase):
         self.assertEqual(self.login(browser=browser).status_code, 200)
         self.assertEqual(self.user(browser), 7)
         self.assertIsNone(self.user(self.browser()))
+
+    def raw(self, path, receive, cookie="", address="203.0.113.5"):
+        """POST con il corpo consegnato a mano da receive: chiamata da eseguire e messaggi di risposta"""
+        path, _, query = path.partition("?")
+        headers = {"origin": ORIGIN, "content-type": "application/json", "cookie": cookie, "x-forwarded-for": address}
+        scope = {"type": "http", "asgi": {"version": "3.0"}, "http_version": "1.1", "method": "POST", "scheme": "https",
+                 "path": path, "raw_path": path.encode(), "query_string": query.encode(), "root_path": "",
+                 "headers": [(k.encode(), v.encode("latin-1")) for k, v in headers.items()],
+                 "client": ("127.0.0.1", 1), "server": ("bots.example.ts.net", 443)}
+        sent = []
+
+        async def send(message):
+            sent.append(message)
+        return web.app(scope, receive, send), sent
 
     def test_logout_invalidates_the_session_on_the_server(self):
         browser = self.register()
@@ -140,6 +159,148 @@ class WebTest(unittest.TestCase):
         self.assertEqual(self.user(other), 8)
         self.assertEqual(self.login().status_code, 401)
         self.assertEqual(self.login(password="Dispensa-vuota-7").status_code, 200)
+
+    def test_login_in_progress_does_not_survive_a_change(self):
+        def new_password():
+            accounts.set_password(accounts.create_link(7), "Dispensa-vuota-7")
+        for change in (new_password, lambda: accounts.delete_account(7)):
+            self.register()
+            check = accounts.check_password
+
+            def slow(*args):  # il proprietario agisce subito dopo il controllo della password
+                result = check(*args)
+                change()
+                return result
+            with mock.patch.object(accounts, "check_password", slow):
+                browser = self.browser()
+                self.login(browser=browser)
+            self.assertIsNone(self.user(browser))
+
+    def test_deletion_right_after_choosing_the_password(self):
+        choose = accounts.set_password
+
+        def slow(*args):
+            result = choose(*args)
+            accounts.delete_account(7)
+            return result
+        with mock.patch.object(accounts, "set_password", slow):
+            self.assertIsNone(self.user(self.register()))
+
+    def test_every_login_writes_to_disk(self):
+        """La scrittura si sente nella durata: deve esserci sempre, o si scopre chi è iscritto"""
+        self.register()
+        self.register(user_id=9)
+        for _ in range(accounts.MAX_FAILURES):
+            accounts.check_password(9, "sbagliata!!")
+        conn = database.get_connection()
+        self.addCleanup(conn.close)
+        for user_id in (7, 8, 9):  # iscritto, sconosciuto, bloccato
+            before = conn.execute("PRAGMA data_version").fetchone()[0]
+            accounts.check_password(user_id, "sbagliata!!")
+            self.assertNotEqual(conn.execute("PRAGMA data_version").fetchone()[0], before, user_id)
+
+    def test_password_hashes_use_few_threads(self):
+        """Ogni thread che calcola un'impronta trattiene 16 MB"""
+        used = set()
+
+        def watched(*args, **kwargs):
+            used.add(threading.get_ident())
+            time.sleep(0.01)
+            return bytes(64)
+        with mock.patch.object(hashlib, "scrypt", watched), ThreadPoolExecutor(12) as pool:
+            list(pool.map(lambda n: accounts.check_password(n, "sbagliata!!"), range(24)))
+        self.assertLessEqual(len(used), 2)
+
+    def test_too_many_logins_together_are_refused_at_once(self):
+        browser, link = self.register(), accounts.create_link(8)
+        with mock.patch.object(web, "hashes", asyncio.Semaphore(0)):
+            self.assertEqual(self.login().status_code, 503)
+            response = self.browser().post("/api/password", json={"token": link, "password": PASSWORD})
+            self.assertEqual(response.status_code, 503)
+            self.assertEqual(self.user(browser), 7)
+        self.assertEqual(accounts.set_password(link, PASSWORD), 8)
+
+    def test_errors_from_one_address_block_only_that_address(self):
+        inside = self.register()
+        limit = mock.patch.object(web, "MAX_FAILED_LOGINS", 3)
+        limit.start()
+        self.addCleanup(limit.stop)
+
+        def login(address, user_id="8", password="sbagliata!!"):
+            return self.browser().post("/api/login", json={"id": user_id, "password": password},
+                                       headers={"X-Forwarded-For": address}).status_code
+        for _ in range(web.MAX_FAILED_LOGINS + 1):  # chi entra davvero non consuma tentativi
+            self.assertEqual(login("203.0.113.5", "7", PASSWORD), 200)
+        for blocked, same, other in (("203.0.113.5", "203.0.113.5", "203.0.113.6"),
+                                     ("2001:db8:1:2::1", "2001:db8:1:2:ffff::9", "2001:db8:1:3::1")):
+            for _ in range(web.MAX_FAILED_LOGINS):
+                self.assertEqual(login(blocked), 401)
+            with mock.patch.object(accounts, "check_password") as check:
+                self.assertEqual(login(same, "7", PASSWORD), 429)
+                check.assert_not_called()
+            self.assertEqual(login(other, "7", PASSWORD), 200)
+        self.assertEqual(self.user(inside), 7)
+        self.now += web.BLOCK_SECONDS
+        self.assertEqual(login("203.0.113.5", "7", PASSWORD), 200)
+        self.assertEqual(login("203.0.113.5"), 401)
+        self.assertEqual(len(web.failed_logins), 1)  # gli indirizzi vecchi non restano in memoria
+
+    def test_unfinished_requests_are_closed(self):
+        async def silent():
+            await asyncio.sleep(60)
+
+        async def many():
+            calls = [self.raw("/api/login", silent) for _ in range(web.MAX_OPEN_BODIES + 3)]
+            calls.append(self.raw("/api/login", silent, address="203.0.113.6"))
+            await asyncio.wait_for(asyncio.gather(*(call for call, _ in calls)), 5)
+            return [sent[0] for _, sent in calls]
+        with mock.patch.object(web, "BODY_SECONDS", 0.2):
+            for _ in range(2):  # finite le prime, l'indirizzo può riprovare
+                answers = asyncio.run(many())
+                self.assertEqual([a["status"] for a in answers], [408] * web.MAX_OPEN_BODIES + [429] * 3 + [408])
+        self.assertIn((b"connection", b"close"), answers[0]["headers"])
+
+    def test_access_removed_while_sending_the_request(self):
+        accounts.save_group(-100, "Coinquilini")
+        accounts.check_member(-100, 7)
+        accounts.set_member(-100, 7, True)
+        for path, revoke, status in (
+                ("/api/category/add?group=-100", lambda: accounts.set_member(-100, 7, False), 403),
+                ("/api/category/add", lambda: accounts.delete_account(7), 401)):
+            token = self.register().cookies[web.COOKIE]
+
+            async def receive():
+                revoke()
+                return {"type": "http.request", "body": json.dumps({"name": "Tardi"}).encode(), "more_body": False}
+            call, sent = self.raw(path, receive, f"{web.COOKIE}={token}")
+            asyncio.run(call)
+            self.assertEqual(sent[0]["status"], status)
+        self.assertEqual(database.get_categories(-100) + database.get_categories(7), [])
+
+    def test_link_opens_only_the_account_it_shows(self):
+        token = accounts.create_link(8)
+        for shown in ("7", "", "08", "8.8"):
+            response = self.browser().post("/api/password", json={"token": f"{shown}.{token}", "password": PASSWORD})
+            self.assertEqual(response.status_code, 410, shown)
+        self.assertEqual(accounts.set_password(f"8.{token}", PASSWORD), 8)  # il link vero vale ancora
+
+    def test_similar_cookie_is_ignored(self):
+        mine, other = (self.register(n).cookies[web.COOKIE] for n in (7, 9))
+
+        async def empty():
+            return {"type": "http.request", "body": b'{"name": "Mia"}', "more_body": False}
+        for space in ("\xa0", "\x85"):  # per Starlette sono spazi e il nome diventa quello giusto
+            for cookies in ((f"{web.COOKIE}={mine}", f"{space}{web.COOKIE}={other}"),
+                            (f"{space}{web.COOKIE}={other}", f"{web.COOKIE}={mine}")):
+                call, sent = self.raw("/api/category/add", empty, "; ".join(cookies))
+                asyncio.run(call)
+        self.assertEqual(len(database.get_categories(7)), 1)
+        self.assertEqual(database.get_categories(9), [])
+
+    def test_logout_without_access_does_not_touch_the_database(self):
+        with mock.patch.object(accounts, "delete_session") as delete:
+            self.assertEqual(self.browser().post("/api/logout", json={}).status_code, 200)
+            delete.assert_not_called()
 
     def test_session_expires(self):
         browser = self.register()
@@ -407,6 +568,17 @@ class WebTest(unittest.TestCase):
         members.append(7)
         self.now += accounts.REFUSED_SECONDS
         self.assertEqual(anna.get("/api/inventory?group=-100").status_code, 200)
+
+    def test_lost_departure_is_discovered_from_the_personal_inventory(self):
+        members = [7]
+        self.bot(members)
+        browser = self.register()
+        browser.get("/api/inventory?group=-100")
+        members.clear()  # uscito, ma il bot non lo ha saputo
+        self.now += 10 * accounts.MEMBER_SECONDS
+        browser.get("/api/inventory")
+        time.sleep(0.2)
+        self.assertEqual(browser.get("/api/inventory").json()["groups"], [])
 
     def test_nobody_enters_while_the_bot_is_off(self):
         accounts.save_group(-100, "Coinquilini")

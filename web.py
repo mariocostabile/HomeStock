@@ -2,13 +2,18 @@
 import asyncio
 import json
 import re
+import secrets
+import time
 import unicodedata
+from collections import Counter
+from ipaddress import ip_address, ip_network
 from pathlib import Path
 from urllib.parse import urlsplit
 
 import uvicorn
 from starlette.applications import Starlette
 from starlette.concurrency import run_in_threadpool
+from starlette.exceptions import HTTPException
 from starlette.responses import HTMLResponse, JSONResponse
 from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
@@ -21,6 +26,10 @@ import utils
 
 PORT = 8090
 MAX_BODY = 4096
+BODY_SECONDS = 10
+MAX_OPEN_BODIES = 10  # richieste ancora in arrivo dallo stesso indirizzo
+MAX_FAILED_LOGINS = 10  # dallo stesso indirizzo, poi si rifiuta
+BLOCK_SECONDS = 15 * 60
 MEMBER_WAIT = 6  # secondi di attesa per la verifica del bot, che guarda le richieste ogni secondo
 # __Host- impedisce agli altri indirizzi dello stesso dominio di impostare questo cookie
 COOKIE = "__Host-homestock"
@@ -37,6 +46,27 @@ HEADERS = {
     "X-Content-Type-Options": "nosniff",
     "Cache-Control": "no-store",
 }
+
+
+# Password da controllare insieme. Oltre si rifiuta subito, così le altre pagine continuano a rispondere
+hashes = asyncio.Semaphore(8)
+BUSY = "Troppi accessi insieme: riprova tra qualche secondo."
+# Solo in memoria: gli indirizzi di chi si collega non si salvano
+failed_logins = {}  # indirizzo -> (errori, fine del conteggio)
+open_bodies = Counter()
+
+
+def client_address(request):
+    """Chi si collega, secondo Tailscale. None se la richiesta non è passata da lì.
+
+    Tailscale sostituisce questa intestazione. Può falsificarla solo un dispositivo del tailnet che arriva alla porta.
+    """
+    try:
+        address = ip_address(request.headers.get("x-forwarded-for", ""))
+    except ValueError:
+        return None
+    # In IPv6 una sola casa ha una rete /64 intera
+    return address if address.version == 4 else ip_network((address, 64), strict=False)
 
 
 class Security:
@@ -67,11 +97,22 @@ async def read_fields(request, *names):
     """Campi di testo dal corpo JSON, o None se la richiesta è malformata"""
     if request.headers.get("content-type", "").split(";")[0] != "application/json":
         return None
-    body = b""
-    async for chunk in request.stream():
-        body += chunk
-        if len(body) > MAX_BODY:
-            return None
+    address, body = client_address(request), b""
+    if address and open_bodies[address] >= MAX_OPEN_BODIES:
+        raise HTTPException(429, headers={"Connection": "close"})
+    open_bodies[address] += 1
+    try:
+        async with asyncio.timeout(BODY_SECONDS):
+            async for chunk in request.stream():
+                body += chunk
+                if len(body) > MAX_BODY:
+                    return None
+    except TimeoutError:
+        raise HTTPException(408, headers={"Connection": "close"}) from None
+    finally:
+        open_bodies[address] -= 1
+        if not open_bodies[address]:
+            del open_bodies[address]
     try:
         data = json.loads(body)
         values = [data[name] for name in names]
@@ -92,8 +133,26 @@ def with_session(response, token):
     return response
 
 
-async def logged_in(user_id):
-    return with_session(JSONResponse({"id": user_id}), await run_in_threadpool(accounts.create_session, user_id))
+def session_token(request):
+    """La sessione dal cookie col nome esatto. request.cookies toglie anche gli spazi non ASCII intorno ai nomi, che
+    aggirano __Host-: un altro indirizzo del tailnet potrebbe far entrare qualcuno nell'account sbagliato"""
+    for cookie in request.headers.get("cookie", "").split(";"):
+        name, _, value = cookie.strip(" \t").partition("=")
+        if name == COOKIE:
+            return value
+    return ""
+
+
+def count_login(address, change):
+    """Aggiunge o toglie un errore all'indirizzo. Falso se ne ha già fatti troppi"""
+    now = time.time()
+    for old in [a for a, (_, end) in failed_logins.items() if end <= now]:
+        del failed_logins[old]
+    errors, end = failed_logins.get(address, (0, now + BLOCK_SECONDS))
+    if change > 0 and errors >= MAX_FAILED_LOGINS:
+        return False
+    failed_logins[address] = max(0, errors + change), end
+    return True
 
 
 async def login(request):
@@ -103,9 +162,18 @@ async def login(request):
     user_id, password = fields[0].strip(), fields[1]
     # Un ID Telegram sta in 52 bit
     valid = user_id.isascii() and user_id.isdigit() and len(user_id) <= 16 and len(password) <= accounts.MAX_PASSWORD_LENGTH
-    if not valid or not await run_in_threadpool(accounts.check_password, int(user_id), password):
-        return error("ID o password non corretti. Dopo 5 errori l'accesso si blocca per 15 minuti.", 401)
-    return await logged_in(int(user_id))
+    if hashes.locked():
+        return error(BUSY, 503)
+    address, session = client_address(request), secrets.token_urlsafe(32)
+    # L'errore si conta prima e si toglie a chi entra: tante richieste insieme non superano il limite
+    if address and not count_login(address, 1):
+        return error("Troppi errori da questa connessione: riprova tra 15 minuti.", 429)
+    async with hashes:
+        if not valid or not await run_in_threadpool(accounts.check_password, int(user_id), password, session):
+            return error("ID o password non corretti. Dopo 5 errori l'accesso si blocca per 15 minuti.", 401)
+    if address:
+        count_login(address, -1)
+    return with_session(JSONResponse({"id": int(user_id)}), session)
 
 
 async def set_password(request):
@@ -115,21 +183,26 @@ async def set_password(request):
     problem = accounts.password_problem(fields[1])
     if problem:
         return error(problem)
-    user_id = await run_in_threadpool(accounts.set_password, *fields)
+    if hashes.locked():
+        return error(BUSY, 503)
+    session = secrets.token_urlsafe(32)
+    async with hashes:
+        user_id = await run_in_threadpool(accounts.set_password, *fields, session)
     if user_id is None:
         return error("Il link è scaduto o è già stato usato. Scrivi /webapp al bot per averne uno nuovo.", 410)
-    return await logged_in(user_id)
+    return with_session(JSONResponse({"id": user_id}), session)
 
 
 async def logout(request):
-    await run_in_threadpool(accounts.delete_session, request.cookies.get(COOKIE, ""))
+    if token := session_token(request):
+        await run_in_threadpool(accounts.delete_session, token)
     response = JSONResponse({})
     response.delete_cookie(COOKIE, path="/", secure=True, httponly=True, samesite="strict")
     return response
 
 
 async def me(request):
-    user_id = await run_in_threadpool(accounts.session_user, request.cookies.get(COOKIE, ""))
+    user_id = await run_in_threadpool(accounts.session_user, session_token(request))
     return JSONResponse({"id": user_id})
 
 
@@ -252,14 +325,15 @@ def for_user(action, *names):
         return inventory(user_id, owner_id)
 
     async def endpoint(request):
-        token = request.cookies.get(COOKIE, "")
+        # Il corpo prima dei controlli: chi lo invia lentamente non conserva un accesso già tolto
+        fields = await read_fields(request, *names) if request.method == "POST" else []
+        token = session_token(request)
         user_id = await run_in_threadpool(accounts.session_user, token)
         if user_id is None:
             return error("Accesso scaduto: entra di nuovo.", 401)
         group = request.query_params.get("group")
         if group is not None and (refused := await group_error(user_id, group)):
             return refused
-        fields = await read_fields(request, *names) if request.method == "POST" else []
         if fields is None:
             return error("Richiesta non valida.")
         try:
@@ -304,6 +378,6 @@ if __name__ == "__main__":
     if not config.WEB_URL:
         raise ValueError("ERRORE: HOMESTOCK_WEB_URL manca")
     accounts.init_db()
-    # Le intestazioni del proxy non servono e chiunque arrivi alla porta può falsificarle
+    # L'unica intestazione del proxy che serve la legge client_address
     uvicorn.run(app, host="127.0.0.1", port=PORT, proxy_headers=False, server_header=False, access_log=False,
                 limit_concurrency=50)

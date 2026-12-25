@@ -1025,9 +1025,10 @@ class BotTest(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("Latte", sent[2])
 
     async def test_delete_all_data_removes_web_access(self):
+        session = "sessione di 1"
         for user_id in (1, 2):
-            accounts.set_password(accounts.create_link(user_id), "una password lunga")
-        session = accounts.create_session(1)
+            accounts.set_password(accounts.create_link(user_id), "una password lunga", session if user_id == 1 else None)
+        self.assertEqual(accounts.session_user(session), 1)
         accounts.request_list(1, 1, "inventory")
         await self.write("/cancella_dati")
         self.assertIn("accesso web", self.shown())
