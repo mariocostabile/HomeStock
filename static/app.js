@@ -287,7 +287,7 @@ function stepper(product, name, label) {
     stepButton(product, name, label, 1, name + "-more")));
 }
 
-function sendButtons(name) {
+function sendButtons(name, what = "") {
   const { text, whatsapp } = state.send[name];
   const copy = async () => {
     try {
@@ -297,14 +297,14 @@ function sendButtons(name) {
       say("La lista è troppo lunga per WhatsApp. Usa Invia su Telegram.", true);
     }
   };
-  const chat = link("💬 Invia su WhatsApp", whatsapp);
+  const chat = link(`💬 Invia ${what}su WhatsApp`, whatsapp);
   chat.target = "_blank";
   chat.rel = "noopener noreferrer";
   return el("div", { className: "actions" },
-    button("📤 Invia su Telegram", async () => {
+    button(`📤 Invia ${what}su Telegram`, async () => {
       if (await act("send", { list: name })) say(`La lista arriva ${state.group === null ? "su Telegram" : "nel gruppo su Telegram"} tra qualche secondo.`);
     }, "button"),
-    whatsapp ? chat : button("💬 Invia su WhatsApp", copy, "button"));
+    whatsapp ? chat : button(`💬 Invia ${what}su WhatsApp`, copy, "button"));
 }
 
 // --- SCHERMATE ---
@@ -444,7 +444,8 @@ function inventory() {
   };
   search.addEventListener("input", event => { searched = event.target.value; update($("results")); });
   update(results);
-  return [look.kitchen ? "Cerca" : "Inventario Completo", "#/", search, results, sendButtons("inventory")];
+  return [look.kitchen ? "Cerca" : "Inventario Completo", "#/", search, results,
+    look.kitchen ? null : sendButtons("inventory")];  // manda tutto, non ciò che si è cercato: sul tablet sta in Altro
 }
 
 // --- TABLET IN CUCINA ---
@@ -513,7 +514,7 @@ function keypad(product, name, back) {
 function more() {
   origin = "";
   return ["Altro", "", settings(),
-    sendButtons("inventory"), installButton()];
+    sendButtons("inventory", "tutto l'inventario "), installButton()];
 }
 
 // --- PERSONALIZZAZIONE ---
