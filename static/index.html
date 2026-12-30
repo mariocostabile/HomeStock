@@ -28,9 +28,12 @@
       <label>ID Telegram
         <input name="id" inputmode="numeric" autocomplete="username" required>
       </label>
-      <label>Password
-        <input name="password" type="password" autocomplete="current-password" required>
-      </label>
+      <div class="password">
+        <label>Password
+          <input name="password" type="password" autocomplete="current-password" autocapitalize="none" autocorrect="off" spellcheck="false" required>
+        </label>
+        <button type="button" class="quiet eye" aria-label="Mostra la password" aria-pressed="false">👁️</button>
+      </div>
       <button class="main">Entra</button>
       <p class="soft">Prima volta o password dimenticata? Scrivi <b>/webapp</b> al bot su Telegram.</p>
     </form>
@@ -40,13 +43,19 @@
       <label>ID Telegram
         <input name="id" autocomplete="username" readonly>
       </label>
-      <label>Password
-        <input name="password" type="password" autocomplete="new-password" minlength="12" maxlength="200"
-               aria-describedby="rules" required>
-      </label>
-      <label>Ripeti la password
-        <input name="repeat" type="password" autocomplete="new-password" required>
-      </label>
+      <div class="password">
+        <label>Password
+          <input name="password" type="password" autocomplete="new-password" autocapitalize="none" autocorrect="off" spellcheck="false"
+                 minlength="12" maxlength="200" aria-describedby="rules" required>
+        </label>
+        <button type="button" class="quiet eye" aria-label="Mostra la password" aria-pressed="false">👁️</button>
+      </div>
+      <div class="password">
+        <label>Ripeti la password
+          <input name="repeat" type="password" autocomplete="new-password" autocapitalize="none" autocorrect="off" spellcheck="false" required>
+        </label>
+        <button type="button" class="quiet eye" aria-label="Mostra la password ripetuta" aria-pressed="false">👁️</button>
+      </div>
       <ul id="rules">
         <li data-rule="length">Almeno 12 caratteri</li>
         <li data-rule="upper">Una maiuscola</li>

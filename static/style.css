@@ -73,6 +73,14 @@ button:disabled { opacity: .55; cursor: default; }
 .danger { color: var(--danger); }
 .quiet { width: auto; min-height: 2.75rem; margin: 0; border-color: transparent; background: none; color: var(--main); }
 
+/* Password, con l'occhio per vederla */
+.password { position: relative; }
+.password input { padding-right: 3.75rem; }
+.eye { position: absolute; right: 0; bottom: 0; width: 3.5rem; min-height: 3rem; padding: 0; font-size: 1.35rem; }
+[data-kitchen] .password .eye { min-height: 4.5rem; }
+/* Quello di Edge sarebbe un secondo occhio */
+.password input::-ms-reveal { display: none; }
+
 /* Regole della password */
 #rules { list-style: none; padding: 0; }
 #rules li::before { content: "○ "; }

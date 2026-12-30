@@ -760,6 +760,16 @@ class WebTest(unittest.TestCase):
         """Il tablet in cucina non conosce :has(): il menu finiva in fondo alla pagina."""
         self.assertNotIn(":has(", self.browser().get("/style.css").text.split("*/", 1)[1])
 
+    def test_every_password_starts_hidden_and_has_an_eye(self):
+        page = self.browser().get("/").text
+        fields = page.split('<div class="password">')[1:]
+        self.assertEqual(len(fields), 3)
+        self.assertEqual(page.count('type="password"'), 3)
+        for field in fields:
+            field = field.split("</div>")[0]
+            self.assertIn('type="password"', field)
+            self.assertIn('<button type="button" class="quiet eye"', field)  # senza type il tocco invierebbe il modulo
+
     def test_page_works_without_the_final_slash(self):
         page = self.browser().get("/").text
         self.assertIn('src="/homestock/app.js"', page)
