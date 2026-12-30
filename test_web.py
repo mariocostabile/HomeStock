@@ -668,9 +668,12 @@ class WebTest(unittest.TestCase):
         browser.get("/api/inventory?group=-100")
         members.clear()  # uscito, ma il bot non lo ha saputo
         self.now += 10 * accounts.MEMBER_SECONDS
-        browser.get("/api/inventory")
-        time.sleep(0.2)
-        self.assertEqual(browser.get("/api/inventory").json()["groups"], [])
+        for _ in range(100):  # il bot risponde in sottofondo: su un server carico ci mette di più
+            groups = browser.get("/api/inventory").json()["groups"]
+            if not groups:
+                break
+            time.sleep(0.05)
+        self.assertEqual(groups, [])
 
     def test_old_answer_does_not_undo_a_departure(self):
         accounts.save_group(-100, "Coinquilini")
