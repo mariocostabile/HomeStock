@@ -904,7 +904,7 @@ class BotTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_webapp_link_sets_the_password_of_who_asked(self):
         await self.write("/webapp")
-        self.assertIn("Il tuo ID: 1\n", self.shown())
+        self.assertIn("Il tuo ID: <code>1</code>\n", self.shown())
         markup = next(p["reply_markup"] for _, p in FakeTelegram.calls if "reply_markup" in p)
         markup = json.loads(markup) if isinstance(markup, str) else markup
         url, secret = markup["inline_keyboard"][0][0]["url"].split("#")
@@ -916,7 +916,7 @@ class BotTest(unittest.IsolatedAsyncioTestCase):
     async def test_webapp_opens_the_page_of_who_has_a_password(self):
         accounts.set_password(accounts.create_link(1), "una password lunga")
         await self.write("/webapp")
-        self.assertIn("Il tuo ID: 1\n", self.shown())
+        self.assertIn("Il tuo ID: <code>1</code>\n", self.shown())
         markup = next(p["reply_markup"] for _, p in FakeTelegram.calls if "reply_markup" in p)
         markup = json.loads(markup) if isinstance(markup, str) else markup
         (enter,), (change,) = markup["inline_keyboard"]
