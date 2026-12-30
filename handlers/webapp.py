@@ -3,7 +3,7 @@ import asyncio
 import logging
 import time
 
-from telegram import Chat, ChatMember, InlineKeyboardButton, InlineKeyboardMarkup, Update
+from telegram import Chat, ChatMember, CopyTextButton, InlineKeyboardButton, InlineKeyboardMarkup, Update
 from telegram.error import BadRequest, Forbidden, TelegramError
 from telegram.ext import ContextTypes
 
@@ -33,13 +33,15 @@ async def webapp(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
 
     user_id = update.effective_user.id
+    copy = InlineKeyboardButton("📋 Copia il tuo ID", copy_text=CopyTextButton(str(user_id)), style="primary")
     link = f"{config.WEB_URL}#{user_id}.{accounts.create_link(user_id)}"
     if accounts.has_account(user_id):
-        buttons = [[InlineKeyboardButton("🌐 Apri HomeStock", url=config.WEB_URL)],
+        buttons = [[copy],
+                   [InlineKeyboardButton("🌐 Apri HomeStock", url=config.WEB_URL)],
                    [InlineKeyboardButton("🔑 Cambia password", url=link)]]
         expiry = "Il bottone per cambiare password vale"
     else:
-        buttons = [[InlineKeyboardButton("🔑 Scegli la password", url=link)]]
+        buttons = [[copy], [InlineKeyboardButton("🔑 Scegli la password", url=link)]]
         expiry = "Il bottone vale"
     await message.reply_text(
         f"🌐 HomeStock sul web\n\nIl tuo ID: <code>{user_id}</code>\nUsalo per entrare, insieme alla password.\n\n"

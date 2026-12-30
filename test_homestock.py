@@ -907,7 +907,9 @@ class BotTest(unittest.IsolatedAsyncioTestCase):
         self.assertIn("Il tuo ID: <code>1</code>\n", self.shown())
         markup = next(p["reply_markup"] for _, p in FakeTelegram.calls if "reply_markup" in p)
         markup = json.loads(markup) if isinstance(markup, str) else markup
-        url, secret = markup["inline_keyboard"][0][0]["url"].split("#")
+        (copy,), (choose,) = markup["inline_keyboard"]
+        self.assertEqual((copy["copy_text"], copy["style"]), ({"text": "1"}, "primary"))
+        url, secret = choose["url"].split("#")
         self.assertEqual(url, "https://bots.example.ts.net/homestock/")
         user_id, token = secret.split(".")
         self.assertEqual(user_id, "1")
@@ -919,7 +921,8 @@ class BotTest(unittest.IsolatedAsyncioTestCase):
         self.assertIn("Il tuo ID: <code>1</code>\n", self.shown())
         markup = next(p["reply_markup"] for _, p in FakeTelegram.calls if "reply_markup" in p)
         markup = json.loads(markup) if isinstance(markup, str) else markup
-        (enter,), (change,) = markup["inline_keyboard"]
+        (copy,), (enter,), (change,) = markup["inline_keyboard"]
+        self.assertEqual(copy["copy_text"], {"text": "1"})
         self.assertEqual(enter["url"], "https://bots.example.ts.net/homestock/")
         self.assertIn("Cambia password", change["text"])
         self.assertEqual(accounts.set_password(change["url"].split(".")[-1], "un'altra password"), 1)
