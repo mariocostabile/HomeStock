@@ -55,7 +55,7 @@ async function call(path, data, group = state?.group ?? null) {
 function onSubmit(form, send) {
   form.addEventListener("submit", async event => {
     event.preventDefault();
-    const button = form.querySelector("button");
+    const button = form.querySelector("button:not(.eye)");
     button.disabled = true;
     const result = await send(Object.fromEntries(new FormData(form)));
     if (result.error) {
@@ -66,6 +66,18 @@ function onSubmit(form, send) {
     }
     button.disabled = false;
   });
+}
+
+function reveal(eye, visible) {
+  eye.parentNode.querySelector("input").type = visible ? "text" : "password";
+  eye.textContent = visible ? "🙈" : "👁️";
+  eye.setAttribute("aria-pressed", String(visible));
+}
+
+// Quando si invia la password torna nascosta: sul tablet in cucina la vedrebbe chi passa
+for (const eye of document.querySelectorAll(".eye")) {
+  eye.addEventListener("click", () => reveal(eye, eye.getAttribute("aria-pressed") === "false"));
+  eye.form.addEventListener("submit", () => reveal(eye, false));
 }
 
 // Solo un aiuto mentre si scrive: decide il server, in accounts.password_problem
