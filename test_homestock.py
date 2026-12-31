@@ -908,7 +908,8 @@ class BotTest(unittest.IsolatedAsyncioTestCase):
         markup = next(p["reply_markup"] for _, p in FakeTelegram.calls if "reply_markup" in p)
         markup = json.loads(markup) if isinstance(markup, str) else markup
         (copy,), (choose,) = markup["inline_keyboard"]
-        self.assertEqual((copy["copy_text"], copy["style"]), ({"text": "1"}, "primary"))
+        self.assertEqual(copy["copy_text"], {"text": "1"})
+        self.assertNotIn("style", copy)
         url, secret = choose["url"].split("#")
         self.assertEqual(url, "https://bots.example.ts.net/homestock/")
         user_id, token = secret.split(".")
