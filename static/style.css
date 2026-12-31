@@ -46,7 +46,7 @@
 * { box-sizing: border-box; }
 html { min-height: 100%; background: var(--back) fixed, var(--page); }
 body { margin: 0; color: var(--text); font: 1.0625rem/1.45 system-ui, sans-serif; }
-main { max-width: 34rem; margin: 0 auto; padding: 1rem 1rem 3rem; }
+main { margin: 0 auto; padding: 1rem 1rem 3rem; }
 header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0 1rem; min-height: 3rem; }
 #back { padding: .5rem 0; color: var(--main); text-decoration: none; }
 #where { flex: 1; min-width: 0; overflow: hidden; text-align: right; text-overflow: ellipsis; white-space: nowrap; }
@@ -77,7 +77,7 @@ button:disabled { opacity: .55; cursor: default; }
 .password { position: relative; }
 .password input { padding-right: 3.75rem; }
 .eye { position: absolute; right: 0; bottom: 0; width: 3.5rem; min-height: 3rem; padding: 0; font-size: 1.35rem; }
-[data-kitchen] .password .eye { min-height: 4.5rem; }
+.password .eye { min-height: 4.5rem; }
 /* Quello di Edge sarebbe un secondo occhio */
 .password input::-ms-reveal { display: none; }
 
@@ -87,19 +87,10 @@ button:disabled { opacity: .55; cursor: default; }
 #rules .ok { color: var(--ok); }
 #rules .ok::before { content: "✓ "; }
 
-/* Menu principale */
-.tiles { display: grid; grid-template-columns: 1fr 1fr; gap: .75rem; }
-.tile { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: .5rem; min-height: 9rem;
-  padding: 1rem; border: 1px solid var(--line); border-radius: 1rem; background: var(--card); color: inherit;
-  text-align: center; text-decoration: none; font-weight: 600; }
-.tile span { font-size: 2.25rem; line-height: 1; }
-
 /* Elenchi */
-.list { list-style: none; margin: 0 0 1rem; padding: 0; border: 1px solid var(--line); border-radius: .75rem;
-  background: var(--card); overflow: hidden; }
-.list li + li { border-top: 1px solid var(--line); }
-.list a { display: flex; align-items: center; gap: .6rem; min-height: 3.25rem; padding: .5rem .9rem; color: inherit;
-  text-decoration: none; }
+.list { display: grid; grid-template-columns: repeat(auto-fill, minmax(17rem, 1fr)); gap: .75rem; list-style: none; margin: 0 0 1rem; padding: 0; }
+.list a { display: flex; align-items: center; gap: .6rem; min-height: 5rem; padding: .5rem .9rem; border: 1px solid var(--line); border-radius: 1rem;
+  background: var(--card); color: inherit; text-decoration: none; }
 .list a:focus-visible { outline-offset: -3px; }
 .list .name { flex: 1; overflow-wrap: anywhere; }
 .list .value { color: var(--soft); white-space: nowrap; }
@@ -111,7 +102,7 @@ button:disabled { opacity: .55; cursor: default; }
 .stepper button, .stepper input { margin: 0; min-height: 3.25rem; font-size: 1.35rem; text-align: center; }
 
 @media (hover: hover) {
-  .tile:hover, .button:hover:not(.main, [aria-current], [aria-pressed=true]), button:hover:not(.main, .more, .quiet, :disabled, [aria-pressed=true]), .list a:hover { border-color: var(--main); background: var(--page); }
+  .button:hover:not(.main, [aria-current], [aria-pressed=true]), button:hover:not(.main, .more, .quiet, :disabled, [aria-pressed=true]), .list a:hover { border-color: var(--main); background: var(--page); }
 }
 
 /* Interruttori */
@@ -119,7 +110,6 @@ button:disabled { opacity: .55; cursor: default; }
 .settings > * { margin: 0; border: 0; border-radius: 0; background: none; }
 .settings small { display: block; color: var(--soft); }
 .settings > p { padding: .8rem .9rem; }
-#locked { margin: 0 0 1rem; font-weight: 600; overflow-wrap: anywhere; }
 .notes { margin: 1rem 0 1.25rem; padding: 0; list-style: none; }
 .notes li { display: flex; gap: .75rem; margin: 0 0 .75rem; }
 .settings > * + * { border-top: 1px solid var(--line); }
@@ -137,17 +127,10 @@ button:disabled { opacity: .55; cursor: default; }
 .swatch { min-height: 5.5rem; margin: 0; border: 2px solid var(--line); background: var(--back), var(--page); color: var(--text); font-weight: 600; }
 .swatch[aria-pressed=true] { outline: 4px solid var(--text); outline-offset: -8px; }
 
-/* Barre: quanto ce n'è. Negli elenchi una riga sottile sotto il nome, nei riquadri del tablet il livello sale come in un barattolo */
+/* Barre: quanto ce n'è. Nella scheda del prodotto si riempie da sinistra, nei cubetti il livello sale come in un barattolo */
 .fill { display: none; position: absolute; inset: 0; background: var(--state); pointer-events: none;
   transition: transform .7s cubic-bezier(.3, 1.3, .5, 1), background-color .4s; }
-:root:not([data-style=classico]) :is(.list, .bar) .fill { display: block; background: var(--bar); transform: scaleX(var(--level)); transform-origin: left; }
-:root:not([data-style=classico]) .list :is(.low, .edge, .full) { padding-bottom: 1.15rem; }
-:root:not([data-style=classico]) .list :is(.low, .edge, .full)::before { content: ""; background: var(--text); opacity: .16; }
-.list .fill, .list :is(.low, .edge, .full)::before { position: absolute; inset: auto .9rem .5rem; height: .4rem; border-radius: 1rem; }
-.list :is(.low, .edge, .full) { position: relative; overflow: hidden; }
-.list a > :not(.fill) { position: relative; }
-/* La barra dice già lo stato con il colore; chi usa un lettore di schermo lo sente ancora */
-:root:not([data-style=classico]) .list .fill + [role=img] { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+:root:not([data-style=classico]) .bar .fill { display: block; background: var(--bar); transform: scaleX(var(--level)); transform-origin: left; }
 .bar { position: relative; height: 1.5rem; margin: 0 0 1rem; border: 2px solid var(--line); border-radius: 1rem; background: var(--card); overflow: hidden; }
 [data-style=classico] .bar { display: none; }
 :is([data-style$=barattoli], [data-style=caramella]) .card { position: relative; background: var(--card); overflow: hidden; }
@@ -159,19 +142,19 @@ button:disabled { opacity: .55; cursor: default; }
 .card > :not(.fill) { position: relative; }
 
 /* Tutto ciò che si tocca si muove: scende in fretta, torna su con un rimbalzo */
-button, .button, .tile, .list a, .card .name, .number, #rail a, #back { transition: transform .35s cubic-bezier(.3, 2.2, .5, 1), box-shadow .2s, background-color .25s,
+button, .button, .list a, .card .name, .number, #rail a, #back { transition: transform .35s cubic-bezier(.3, 2.2, .5, 1), box-shadow .2s, background-color .25s,
   border-color .25s, color .25s; -webkit-tap-highlight-color: transparent; }
-:is(button:not(:disabled), .button, .tile, .number, nav a, header a):active { transform: scale(.92); transition-duration: .06s; }
+:is(button:not(:disabled), .button, .number, nav a, header a):active { transform: scale(.92); transition-duration: .06s; }
 :is(.list a, .toggle:not(:disabled), .card .name):active { transform: scale(.97); transition-duration: .06s; }
 .card { transition: background-color .4s, border-color .4s; }
 #message { animation: enter .3s cubic-bezier(.3, 1.6, .5, 1); }
 @keyframes enter { from { opacity: 0; transform: translateY(-14px); } }
 
-/* Tablet in cucina */
-[data-kitchen] body { font-size: 1.25rem; }
-[data-kitchen] [data-view=home] main { display: grid; grid-template-columns: 8.5rem minmax(0, 1fr); align-content: start; gap: 0 1.25rem;
+/* Schermata: sezioni a sinistra, contenuto a destra */
+body { font-size: 1.25rem; }
+[data-view=home] main { display: grid; grid-template-columns: 8.5rem minmax(0, 1fr); align-content: start; gap: 0 1.25rem;
   max-width: none; min-height: 100vh; padding: 1rem 1.25rem; }
-[data-kitchen] [data-view=home] main > :not(#rail) { grid-column: 2; }
+[data-view=home] main > :not(#rail) { grid-column: 2; }
 #rail { position: sticky; top: 1rem; grid-column: 1; grid-row: 1 / span 4; display: flex; flex-direction: column; gap: .75rem;
   height: calc(100vh - 2rem); }
 #rail::before { content: ""; flex: none; height: 6.5rem; margin-bottom: -1.2rem; background: url(cat.png) center / contain no-repeat; }
@@ -179,20 +162,17 @@ button, .button, .tile, .list a, .card .name, .number, #rail a, #back { transiti
   background: var(--card); color: inherit; text-align: center; text-decoration: none; font-size: 1.05rem; font-weight: 700; }
 #rail span { font-size: 2rem; line-height: 1; }
 #rail [aria-current] { border-color: var(--main); background: var(--main); color: var(--on-main); }
-[data-kitchen] h1 { font-size: 2rem; }
-[data-kitchen] #back { margin: 0 .25rem .75rem 0; padding: .8rem 1.4rem; border: 2px solid var(--line); border-radius: 1rem; background: var(--card); font-weight: 700; }
-[data-kitchen] :is(input, select, button, .button) { min-height: 4.5rem; font-size: 1.25rem; }
-[data-kitchen] .button { display: grid; place-content: center; }
-[data-kitchen] .list { display: grid; grid-template-columns: repeat(auto-fill, minmax(17rem, 1fr)); gap: .75rem; border: 0; background: none; overflow: visible; }
-[data-kitchen] .list a { min-height: 5rem; border: 1px solid var(--line); border-radius: 1rem; background: var(--card); }
-[data-kitchen] .list li + li { border: 0; }
-[data-kitchen] .quiet { min-height: 3.5rem; }
+h1 { font-size: 2rem; }
+#back { margin: 0 .25rem .75rem 0; padding: .8rem 1.4rem; border: 2px solid var(--line); border-radius: 1rem; background: var(--card); font-weight: 700; }
+:is(input, select, button, .button) { min-height: 4.5rem; font-size: 1.25rem; }
+.button { display: grid; place-content: center; }
+.quiet { min-height: 3.5rem; }
 
 /* La scelta dell'inventario sta a destra del titolo, o sotto se non c'è posto */
 #inventories { display: flex; gap: .5rem; max-width: 100%; margin-bottom: .5rem; padding: .3rem; overflow-x: auto; scrollbar-width: none; }
-[data-kitchen] #inventories .button { flex: none; width: auto; min-height: 3.75rem; margin: 0; padding: .4rem 1.1rem; font-size: 1.1rem; font-weight: 700; }
+#inventories .button { flex: none; width: auto; min-height: 3.75rem; margin: 0; padding: .4rem 1.1rem; font-size: 1.1rem; font-weight: 700; }
 #inventories [aria-pressed=true] { background: var(--main); color: var(--on-main); }
-[data-kitchen] #back[hidden] ~ :is(#where, #logout) { order: 1; }
+#back[hidden] ~ :is(#where, #logout) { order: 1; }
 
 .chips { display: flex; flex-wrap: wrap; gap: .6rem; margin: 0 0 1rem; padding: .3rem 0; }
 .chips .button { flex: none; width: auto; min-height: 3.75rem; margin: 0; padding: .5rem 1.25rem; font-weight: 700; }
@@ -205,41 +185,64 @@ button, .button, .tile, .list a, .card .name, .number, #rail a, #back { transiti
 .edge { --state: var(--edge); --bar: var(--edge-bar, var(--edge)); }
 .full { --state: var(--full); --bar: var(--full-bar, var(--full)); }
 .card .name { grid-column: 1 / -1; color: inherit; text-decoration: none; font-size: 1.45rem; font-weight: 700; line-height: 1.15; }
-.card .name span { display: -webkit-box; overflow: hidden; overflow-wrap: anywhere; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.card .name span { display: -webkit-box; overflow: hidden; overflow-wrap: anywhere; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
+  padding-bottom: .12em; /* se no taglia sotto lettere come la g */ }
 .card .name small { display: block; font-size: 1rem; font-weight: 600; }
 .card .number { font-size: 3rem; font-weight: 800; line-height: .9; }
 .card .number[data-long] { font-size: 1.9rem; }
 .card .number small { font-size: 1rem; font-weight: 600; line-height: 1.4; }
-[data-kitchen] .card button { min-height: 0; margin: 0; padding: 0; border-radius: 1rem; font-size: 2.75rem; font-weight: 700; line-height: 1; touch-action: manipulation; }
+.card button { min-height: 0; margin: 0; padding: 0; border-radius: 1rem; font-size: 2.75rem; font-weight: 700; line-height: 1; touch-action: manipulation; }
 .card .more { border-color: var(--text); background: var(--text); color: var(--page); }
 .card .less { border-color: var(--text); }
 
-[data-kitchen] .pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(17rem, 1fr)); gap: 1rem; }
-[data-kitchen] .stepper { margin: 0 0 1rem; }
-[data-kitchen] .stepper div { grid-template-columns: 1fr 1fr 1fr; }
-[data-kitchen] .stepper :is(button, input, .number) { min-height: 6.5rem; font-size: 2.75rem; font-weight: 700; }
-[data-kitchen] .stepper .number { border: 2px solid var(--soft); border-radius: .75rem; }
-[data-kitchen] .actions { display: grid; grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr)); gap: 1rem; }
-[data-kitchen] .actions { margin-bottom: 1rem; }
-[data-kitchen] .actions > * { min-height: 6.5rem; margin: 0; }
-[data-kitchen] #home form:not(.keypad) { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 0 1rem; }
-[data-kitchen] #home form > label { flex: 4 1 20rem; }
-[data-kitchen] #home form > .pair { flex: 1 0 100%; gap: 0 1rem; }
-[data-kitchen] #home form:not(.keypad) > .main { flex: 1 0 12rem; width: auto; margin-bottom: 1rem; }
-[data-kitchen] .danger { margin-top: 1.5rem; }
-[data-kitchen] .actions .danger { margin-top: 0; }
+.pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(17rem, 1fr)); gap: 1rem; }
+.stepper { margin: 0 0 1rem; }
+.stepper div { grid-template-columns: 1fr 1fr 1fr; }
+.stepper :is(button, input, .number) { min-height: 6.5rem; font-size: 2.75rem; font-weight: 700; }
+.stepper .number { border: 2px solid var(--soft); border-radius: .75rem; }
+.actions { display: grid; grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr)); gap: 1rem; }
+.actions { margin-bottom: 1rem; }
+.actions > * { min-height: 6.5rem; margin: 0; }
+#home form:not(.keypad) { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 0 1rem; }
+#home form > label { flex: 4 1 20rem; }
+#home form > .pair { flex: 1 0 100%; gap: 0 1rem; }
+#home form:not(.keypad) > .main { flex: 1 0 12rem; width: auto; margin-bottom: 1rem; }
+.danger { margin-top: 1.5rem; }
+.actions .danger { margin-top: 0; }
 
 .keypad { display: grid; grid-template-columns: repeat(3, 1fr); gap: .75rem; }
-[data-kitchen] .keypad input { grid-column: 1 / -1; margin: 0; font-size: 3rem; font-weight: 800; text-align: center; }
-[data-kitchen] .keypad button { height: clamp(3.5rem, 13vh, 6.5rem); min-height: 0; margin: 0; font-size: 2.5rem; font-weight: 700; }
+.keypad input { grid-column: 1 / -1; margin: 0; font-size: 3rem; font-weight: 800; text-align: center; }
+.keypad button { height: clamp(3.5rem, 13vh, 6.5rem); min-height: 0; margin: 0; font-size: 2.5rem; font-weight: 700; }
 
 /* In verticale le sezioni passano in basso. Non orientation: la tastiera sullo schermo può cambiarla */
 @media (max-width: 44rem), (max-width: 64rem) and (min-height: 50rem) {
-  [data-kitchen] [data-view=home] main { display: block; padding-bottom: 7.5rem; }
+  [data-view=home] main { display: block; padding-bottom: 7.5rem; }
   #rail { position: fixed; inset: auto 0 0; z-index: 2; flex-direction: row; gap: .5rem; height: auto; padding: .6rem; background: var(--page); }
   #rail::before { display: none; }
   .chips { flex-wrap: nowrap; margin-right: -1.25rem; padding: .3rem 1.25rem .3rem .3rem; overflow-x: auto; scrollbar-width: none; }
   #rail a { min-height: 5.25rem; font-size: .9rem; }
+}
+/* Telefono: due cubetti per riga */
+@media (max-width: 44rem) {
+  body { font-size: 1.0625rem; }
+  [data-view=home] main { padding: .75rem .75rem 6rem; }
+  h1 { font-size: 1.5rem; margin-bottom: .5rem; }
+  :is(input, select, button, .button), .password .eye { min-height: 3.25rem; font-size: 1.0625rem; }
+  #inventories .button, .chips .button { min-height: 2.75rem; padding: .3rem .9rem; font-size: 1rem; }
+  .chips { margin-right: -.75rem; }
+  .cards { grid-template-columns: repeat(auto-fill, minmax(9.5rem, 1fr)); gap: .7rem; }
+  .card { grid-template-columns: 2.75rem minmax(0, 1fr) 2.75rem; grid-template-rows: 1fr 3.25rem; padding: .6rem; border-radius: 1rem; }
+  :root[data-style=caramella] .card { padding: .6rem; }
+  .card .name { font-size: 1.1rem; }
+  .card .name small, .card .number small { font-size: .8rem; }
+  .card .number { font-size: 1.9rem; }
+  .card .number[data-long] { font-size: 1.25rem; }
+  .card button { border-radius: .8rem; font-size: 1.9rem; }
+  .stepper :is(button, input, .number) { min-height: 4.5rem; font-size: 2rem; }
+  .actions { gap: .6rem; }
+  .list a { min-height: 3.75rem; }
+  #rail a { min-height: 4rem; border-radius: 1rem; font-size: .8rem; }
+  #rail span { font-size: 1.5rem; }
 }
 @media (max-height: 34rem) { #rail::before { display: none; } }
 
@@ -260,28 +263,19 @@ main > form { padding: 1.5rem 1.25rem .75rem; border: 1px solid var(--line); bor
 :is(#login, #choose) input { background: var(--page); }
 @media (max-height: 34rem) { :root body:not([data-view=home]) main #title::before { display: none; } }
 
-/* Gatto accanto al nome, nel menu degli stili nuovi */
-:root:not([data-style=classico], [data-kitchen]) #back[hidden] ~ h1::before { content: ""; display: inline-block; width: 2.75rem; height: 2.6rem;
-  margin-right: .6rem; background: url(cat.png) center / contain no-repeat; vertical-align: middle; }
-
 /* Calamite: foglietti appesi al frigorifero */
-[data-style=calamite] :is(.tile, .card, .list, .settings, .stepper, main > form) { border-color: transparent; border-radius: .3rem; box-shadow: 0 4px 9px #0004; }
-[data-style=calamite] :is(.tile, .card) { position: relative; }
-[data-style=calamite] :is(.tile, .card)::before { content: ""; position: absolute; top: -.6rem; left: calc(50% - .7rem); width: 1.4rem; height: 1.4rem;
+[data-style=calamite] :is(.card, .settings, .stepper, main > form) { border-color: transparent; border-radius: .3rem; box-shadow: 0 4px 9px #0004; }
+[data-style=calamite] .card { position: relative; }
+[data-style=calamite] .card::before { content: ""; position: absolute; top: -.6rem; left: calc(50% - .7rem); width: 1.4rem; height: 1.4rem;
   border-radius: 50%; background: radial-gradient(circle at 35% 30%, #fff9, transparent 40%), #d62828; box-shadow: 0 2px 4px #0006; pointer-events: none; }
-[data-style=calamite] :is(.tile, .card):nth-child(3n)::before { background: radial-gradient(circle at 35% 30%, #fff9, transparent 40%), #1d6fd6; }
-[data-style=calamite] .tile:nth-child(odd), [data-style=calamite] .card:nth-child(odd) { transform: rotate(-1.2deg); }
-[data-style=calamite] .tile:nth-child(even), [data-style=calamite] .card:nth-child(even) { transform: rotate(1deg); }
-[data-style=calamite] .tile:nth-child(1) { background: #fff09a; }
-[data-style=calamite] .tile:nth-child(2) { background: #bfe3ff; }
-[data-style=calamite] .tile:nth-child(3) { background: #ffb3ab; }
-[data-style=calamite] .tile:nth-child(4) { background: #c0f0b4; }
+[data-style=calamite] .card:nth-child(3n)::before { background: radial-gradient(circle at 35% 30%, #fff9, transparent 40%), #1d6fd6; }
+[data-style=calamite] .card:nth-child(odd) { transform: rotate(-1.2deg); }
+[data-style=calamite] .card:nth-child(even) { transform: rotate(1deg); }
 [data-style=calamite] .cards { gap: 1.4rem 1.1rem; padding-top: .6rem; }
-[data-style=calamite][data-kitchen] .list { box-shadow: none; }
 
 /* Neon: insegne accese */
 [data-style=neon] #back[hidden] ~ h1 { color: var(--main); text-shadow: 0 0 5px color-mix(in srgb, var(--main) 40%, transparent); }
-[data-style=neon] :is(.tile, #rail [aria-current], main > form) { border: 2px solid var(--main); box-shadow: 0 0 14px #ff4fd866, inset 0 0 16px #ff4fd826; }
+[data-style=neon] :is(#rail [aria-current], main > form) { border: 2px solid var(--main); box-shadow: 0 0 14px #ff4fd866, inset 0 0 16px #ff4fd826; }
 [data-style=neon] #rail [aria-current] { background: #ff4fd826; color: var(--main); }
 [data-style=neon] .card { border: 3px solid var(--state); background: #0b0719; box-shadow: 0 0 18px color-mix(in srgb, var(--state) 50%, transparent),
   inset 0 0 24px color-mix(in srgb, var(--state) 16%, transparent); }
@@ -290,48 +284,29 @@ main > form { padding: 1.5rem 1.25rem .75rem; border: 1px solid var(--line); bor
 [data-style=neon] .card .number small { color: var(--soft); text-shadow: none; }
 [data-style=neon] .card button { border: 3px solid var(--state); background: none; color: var(--state); }
 [data-style=neon] .card .more { background: var(--state); color: #0c0820; }
-[data-style=neon] :is(button, .button, .tile, .number, nav a):active { box-shadow: 0 0 34px var(--main); }
+[data-style=neon] :is(button, .button, .number, nav a):active { box-shadow: 0 0 34px var(--main); }
 
 /* Fumetto: colori pieni, bordi neri, bottoni che si schiacciano sulla loro ombra */
-[data-style^=fumetto] :is(.tile, .card, .button, button:not(.quiet, .toggle, .swatch), nav a, .list, .settings, .stepper, .bar, input, select, main > form) { border: 3px solid #111; }
-[data-style^=fumetto] :is(.tile, .card, .button:not(.settings *), .settings, .list, nav a, main > form) { box-shadow: 4px 4px 0 #111; }
+[data-style^=fumetto] :is(.card, .button, button:not(.quiet, .toggle, .swatch), nav a, .settings, .stepper, .bar, input, select, main > form) { border: 3px solid #111; }
+[data-style^=fumetto] :is(.card, .button:not(.settings *), .settings, nav a, main > form) { box-shadow: 4px 4px 0 #111; }
 [data-style^=fumetto] .settings .button { border: 0; border-top: 3px solid #111; }
-[data-style^=fumetto] :is(.tile, .button, nav a):active { transform: translate(4px, 4px); box-shadow: 0 0 0 #111; }
-[data-style^=fumetto] .tile:nth-child(1) { --tint: #ff7ac6; }
-[data-style^=fumetto] .tile:nth-child(2) { --tint: #5ad1ff; }
-[data-style^=fumetto] .tile:nth-child(3) { --tint: #ff5a4f; }
-[data-style^=fumetto] .tile:nth-child(4) { --tint: #43d17a; }
-[data-style=fumetto] .tile { background: var(--tint); }
+[data-style^=fumetto] :is(.button, nav a):active { transform: translate(4px, 4px); box-shadow: 0 0 0 #111; }
 [data-style^=fumetto] #rail [aria-current] { background: #ff7ac6; color: #111; }
 [data-style^=fumetto] .card .less { background: #fff; }
-[data-style^=fumetto][data-kitchen] .list { border: 0; box-shadow: none; }
 
-/* Fumetto + barattoli: onda nei bottoni del menu e un barattolo accanto a ogni prodotto degli elenchi */
-[data-style=fumetto-barattoli] .tile { position: relative; isolation: isolate; overflow: hidden; }
-[data-style=fumetto-barattoli] .tile::before { content: ""; position: absolute; inset: 40% 0 0; z-index: -1; background: var(--tint);
-  -webkit-mask: url(wave.svg) 0 0 / 100% 1.1rem repeat-x, linear-gradient(#000, #000) 0 1rem no-repeat;
-  mask: url(wave.svg) 0 0 / 100% 1.1rem repeat-x, linear-gradient(#000, #000) 0 1rem no-repeat; }
 .swatch[data-style=fumetto-barattoli] { background: linear-gradient(transparent 60%, var(--full) 60%), var(--page); }
-:root[data-style=fumetto-barattoli] .list :is(.low, .edge, .full) { min-height: 3.75rem; padding: .5rem .9rem .5rem 3.5rem; }
-:root[data-style=fumetto-barattoli] .list :is(.low, .edge, .full)::before { inset: calc(50% - 1rem) auto auto .9rem; box-sizing: border-box; width: 1.8rem; height: 2.25rem;
-  border: 3px solid #111; border-radius: .35rem .35rem .6rem .6rem; background: #fff; opacity: 1; }
-:root[data-style=fumetto-barattoli] .list :is(.low, .edge, .full)::after { content: ""; position: absolute; top: calc(50% - 1.35rem); left: 1.05rem; width: 1.5rem; height: .4rem;
-  border-radius: .15rem; background: #111; }
-:root[data-style=fumetto-barattoli] .list a > .fill { inset: calc(50% - 1rem + 3px) auto auto calc(.9rem + 3px); width: calc(1.8rem - 6px); height: calc(2.25rem - 6px);
-  border-radius: 0 0 .4rem .4rem; transform: scaleY(max(var(--level), .09)); transform-origin: bottom; }
 
 /* Barattoli: vetro */
 [data-style=barattoli] .card { border: 3px solid var(--line); }
 [data-style=barattoli] .card .less { border-color: #fff; background: #ffffff26; }
 
 /* Caramella: bottoni gonfi */
-[data-style=caramella] :is(.tile, .card, nav a, .button, .stepper, .settings, .list, main > form) { border-color: transparent; border-radius: 1.75rem;
+[data-style=caramella] :is(.card, nav a, .button, .stepper, .settings, main > form) { border-color: transparent; border-radius: 1.75rem;
   box-shadow: 0 7px 16px #a78bd64d, inset 0 -5px 9px #c9b6ee55; }
 [data-style=caramella] .settings .button { border-radius: 0; box-shadow: none; }
 [data-style=caramella] .card { padding: .8rem .9rem; }
 [data-style=caramella] .card button { border: 0; border-radius: 50%; background: #fff; box-shadow: 0 5px 10px #a78bd666, inset 0 -5px 8px #c9b6ee66; }
 [data-style=caramella] .card .more { background: linear-gradient(#8d6df2, #6f4fe0); color: #fff; }
-[data-style=caramella] :is(button:not(.quiet, .toggle), .button, .tile, nav a):active { transform: scale(1.06, .88); }
-[data-style=caramella][data-kitchen] .list { box-shadow: none; }
+[data-style=caramella] :is(button:not(.quiet, .toggle), .button, nav a):active { transform: scale(1.06, .88); }
 
 @media (prefers-reduced-motion: reduce) { *, ::before { animation: none !important; transition: none !important; } }

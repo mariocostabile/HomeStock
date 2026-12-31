@@ -1,8 +1,8 @@
 const $ = id => document.getElementById(id);
 const base = document.currentScript.src;
 const MAX = 9999;
-const FOLLOW = 5000;       // ogni quanto si aggiorna il tablet in cucina
-const IDLE = 2 * 60 * 1000;  // dopo quanto torna ai prodotti
+const FOLLOW = 5000;          // ogni quanto si aggiornano i dati
+const IDLE = 15 * 60 * 1000;  // dopo quanto, se nessuno tocca, si torna ai prodotti
 
 // --- ACCESSO ---
 
@@ -33,7 +33,7 @@ function show(view, message = "") {
     $("back").hidden = $("where").hidden = $("inventories").hidden = true;
     $("logout").hidden = view !== "";  // se l'inventario non si apre si può sempre uscire
   }
-  $("rail").hidden = view !== "home" || !look.kitchen;
+  $("rail").hidden = view !== "home";
   say(message, true);
 }
 
@@ -117,8 +117,7 @@ async function load() {
   const result = await call("inventory", undefined, group);
   if (result.status === 401) return show("login");
   if (state?.group !== before) return;  // nel frattempo si è aperto un altro inventario
-  // Il tablet in cucina aspetta il suo gruppo: l'inventario personale lo cambierebbero gli altri senza accorgersene
-  if (result.error && group !== null && (result.status === 403 || !state && !look.kitchen)) {
+  if (result.error && group !== null && (result.status === 403 || !state)) {
     if (result.status === 403) remember(null);
     const own = await call("inventory", undefined, null);
     if (!own.error) {
@@ -202,12 +201,10 @@ const button = (text, onclick, className = "") => el("button", { type: "button",
 const link = (text, href, className = "") => el("a", { href, className: "button " + className }, text);
 const list = rows => el("ul", { className: "list" }, rows.map(row => el("li", {}, row)));
 
-function row(icon, name, value, href, label = "", className = "") {
+function row(icon, name, value, href) {
   const mark = el("span", {}, icon);
-  mark.setAttribute("role", "img");
-  mark.setAttribute("aria-label", label);
-  if (!label) mark.setAttribute("aria-hidden", "true");
-  return el("a", { href, className }, mark, el("span", { className: "name" }, name), el("span", { className: "value" }, value));
+  mark.setAttribute("aria-hidden", "true");
+  return el("a", { href }, mark, el("span", { className: "name" }, name), el("span", { className: "value" }, value));
 }
 
 function status({ quantity, minimum }) {
@@ -223,14 +220,6 @@ function fill(product) {
   const node = el("span", { className: "fill" });
   node.setAttribute("aria-hidden", "true");
   node.style.setProperty("--level", level(product));
-  return node;
-}
-
-function productRow(product) {
-  const node = row(status(product)[0], product.name, `${product.quantity} (Min: ${product.minimum})`,
-  "#/product/" + product.id, ...status(product).slice(1));
-  node.prepend(fill(product));
-  node.dataset.key = product.id;
   return node;
 }
 
@@ -251,10 +240,9 @@ function form(label, fields, send) {
   return node;
 }
 
-// Nella modalità Tablet in cucina i numeri hanno − e + anche nei moduli, per non aprire la tastiera
+// I numeri hanno − e + anche nei moduli, per non aprire la tastiera
 function countField(label, name) {
   const node = numberField(label, name);
-  if (!look.kitchen) return node;
   const input = node.querySelector("input");
   input.setAttribute("aria-label", label);
   const change = (text, title, delta) => {
@@ -271,7 +259,7 @@ function countField(label, name) {
 
 function stepButton(product, name, label, delta, id) {
   const node = button(delta > 0 ? "+" : "−", () => {
-    if (typing()) document.activeElement.blur();  // prima si salva il numero che si stava scrivendo
+    if (typing()) document.activeElement.blur();  // chiude la tastiera della ricerca
     const current = find("products", product.id);
     current[name] = Math.min(Math.max(current[name] + delta, 0), MAX);
     play(delta > 0 ? "more" : "less");
@@ -284,18 +272,9 @@ function stepButton(product, name, label, delta, id) {
 }
 
 function stepper(product, name, label) {
-  const input = el("input", { id: name, inputMode: "numeric", autocomplete: "off", maxLength: 4, value: product[name] });
-  input.setAttribute("aria-label", label);
-  input.addEventListener("focus", () => input.select());
-  input.addEventListener("keydown", event => { if (event.key === "Enter") input.blur(); });
-  input.addEventListener("change", () => {
-    const value = input.value.trim();
-    if (/^[0-9]{1,4}$/.test(value)) find("products", product.id)[name] = Number(value);
-    act("product/set", { id: String(product.id), field: name, value });
-  });
   return el("div", { className: "stepper" }, label, el("div", {},
     stepButton(product, name, label, -1, name + "-less"),
-    look.kitchen ? padLink(product, name, label) : input,
+    padLink(product, name, label),
     stepButton(product, name, label, 1, name + "-more")));
 }
 
@@ -326,25 +305,26 @@ const find = (kind, id) => state[kind].find(item => String(item.id) === String(i
 const inCategory = id => state.products.filter(product => String(product.category ?? "none") === String(id));
 
 function products(id) {
-  if (look.kitchen && (state.categories.length || state.products.length)) return board(id);
   if (!state.categories.length && !state.products.length) {
-    return ["Gestisci Prodotti", "#/", el("p", {}, 'Per iniziare crea una categoria, ad esempio "Frigo" o "Bagno".'),
+    return ["Prodotti", "", el("p", {}, 'Per iniziare crea una categoria, ad esempio "Frigo" o "Bagno".'),
       link("➕ Nuova categoria", "#/categories", "main")];
   }
-  const add = to => state.categories.length ? link("➕ Aggiungi prodotto", "#/add" + to, "main") : null;
-  if (!id) {
-    const orphans = inCategory("none").length;
-    return ["Gestisci Prodotti", "#/", add(""), list([
-      ...orphans ? [row("⚠️", "Senza Categoria", orphans, "#/products/none")] : [],
-      ...state.categories.map(({ id, name }) => row("📂", name, inCategory(id).length, "#/products/" + id)),
-    ])];
-  }
-  const category = id === "none" ? { name: "Senza Categoria" } : find("categories", id);
-  if (!category) return null;
-  origin = location.hash;
-  const rows = inCategory(id).map(productRow);
-  return [category.name, "#/products", add(id === "none" ? "" : "/" + id),
-    rows.length ? list(rows) : el("p", { className: "soft" }, "Nessun prodotto.")];
+  if (id && id !== "none" && !find("categories", id)) return null;
+  const items = id ? inCategory(id) : state.products;
+  origin = "#/products" + (id ? "/" + id : "");
+  const chip = (text, href, className = "") => {
+    const node = link(text, href, className);
+    if (href === origin) node.setAttribute("aria-current", "true");
+    return node;
+  };
+  const edit = chip("✏️ Modifica", "#/categories");
+  edit.setAttribute("aria-label", "Modifica categorie");
+  return ["Prodotti", "", el("div", { className: "chips" },
+    state.categories.length ? chip("➕ Nuovo", "#/add" + (id && id !== "none" ? "/" + id : ""), "main") : null,
+    chip("Tutto", "#/products"),
+    inCategory("none").length ? chip("⚠️ Senza Categoria", "#/products/none") : null,
+    state.categories.map(({ id, name }) => chip(name, "#/products/" + id)), edit),
+    items.length ? cards(items) : el("p", { className: "soft" }, "Nessun prodotto.")];
 }
 
 function add(id) {
@@ -393,7 +373,7 @@ function product(id, action) {
 }
 
 function categories() {
-  return ["Gestisci Categorie", look.kitchen ? "#/products" : "#/",
+  return ["Gestisci Categorie", "#/products",
     form("Aggiungi", [nameField("➕ Nuova categoria")], async ({ name }) => {
       if (await act("category/add", { name })) go("#/categories", `✅ ${name.trim()} creata.`);
     }),
@@ -425,43 +405,34 @@ function shopping() {
   origin = location.hash;
   const low = state.products.filter(({ quantity, minimum }) => quantity < minimum);
   const edge = state.products.filter(({ quantity, minimum }) => quantity === minimum);
-  if (look.kitchen) {
-    // Chi viene rifornito resta al suo posto finché si è qui: se sparisse, il tocco dopo finirebbe su un altro prodotto
-    for (const { id } of [...low, ...edge]) listed.add(id);
-    const items = [...listed].map(id => find("products", id)).filter(Boolean);
-    if (items.length) return ["Lista della Spesa", "#/", cards(items), sendButtons("shopping")];
-  }
-  if (!low.length && !edge.length) return ["Lista della Spesa", "#/", el("p", {}, "🎉 Ottimo! Hai tutto quello che ti serve.")];
-  return ["Lista della Spesa", "#/",
-    low.length ? [el("h2", {}, "🔴 Da comprare"), list(low.map(productRow))] : null,
-    edge.length ? [el("h2", {}, "🟡 Al minimo"), list(edge.map(productRow))] : null,
-    sendButtons("shopping")];
+  // Chi viene rifornito resta al suo posto finché si è qui: se sparisse, il tocco dopo finirebbe su un altro prodotto
+  for (const { id } of [...low, ...edge]) listed.add(id);
+  const items = [...listed].map(id => find("products", id)).filter(Boolean);
+  return ["Lista della Spesa", "", ...items.length ? [cards(items), sendButtons("shopping")]
+    : [el("p", {}, "🎉 Ottimo! Hai tutto quello che ti serve.")]];
 }
 
 let searched = "";
 
 function inventory() {
   origin = location.hash;
-  if (!state.products.length) return ["Inventario Completo", "#/", el("p", {}, "📦 Nessun prodotto trovato. Inizia ad aggiungere qualcosa!")];
+  if (!state.products.length) return ["Cerca", "", el("p", {}, "📦 Nessun prodotto trovato. Inizia ad aggiungere qualcosa!")];
   const results = el("div", { id: "results" });
-  const show = look.kitchen ? cards : found => list(found.map(productRow));
-  const search = field(look.kitchen ? "Nome del prodotto" : "Cerca", { id: "search", type: "search", value: searched, required: false });
+  const search = field("Nome del prodotto", { id: "search", type: "search", value: searched, required: false });
   const update = target => {
     const matches = ({ name }) => name.toLowerCase().includes(searched.trim().toLowerCase());
     const groups = [{ id: "none", name: "Senza Categoria" }, ...state.categories]
       .map(({ id, name }) => [name, inCategory(id).filter(matches)]).filter(([, found]) => found.length);
     target.replaceChildren(...groups.length
-      ? groups.flatMap(([name, found]) => [el("h2", {}, "📂 " + name), show(found)])
+      ? groups.flatMap(([name, found]) => [el("h2", {}, "📂 " + name), cards(found)])
       : [el("p", { className: "soft" }, "Nessun prodotto trovato.")]);
   };
   search.addEventListener("input", event => { searched = event.target.value; update($("results")); });
   update(results);
-  return [look.kitchen ? "Cerca" : "Inventario Completo", "#/", search, results,
-    look.kitchen ? null : sendButtons("inventory")];  // manda tutto, non ciò che si è cercato: sul tablet sta in Altro
+  return ["Cerca", "", search, results];
 }
 
-// --- TABLET IN CUCINA ---
-// Uno schermo fisso: tutti i prodotti a portata di dito e gli stessi comandi della modalità normale
+// --- CUBETTI ---
 
 let previous = "";           // schermata da cui si arriva
 const listed = new Set();    // prodotti mostrati nella lista della spesa da quando la si è aperta
@@ -486,25 +457,6 @@ function card(product) {
 
 const cards = items => el("ul", { className: "cards" }, items.map(card));
 
-function board(id) {
-  const items = id ? inCategory(id) : state.products;
-  if (id && id !== "none" && !find("categories", id)) return null;
-  origin = "#/products" + (id ? "/" + id : "");
-  const chip = (text, href, className = "") => {
-    const node = link(text, href, className);
-    if (href === origin) node.setAttribute("aria-current", "true");
-    return node;
-  };
-  const edit = chip("✏️ Modifica", "#/categories");
-  edit.setAttribute("aria-label", "Modifica categorie");
-  return ["Prodotti", "", el("div", { className: "chips" },
-    state.categories.length ? chip("➕ Nuovo", "#/add" + (id && id !== "none" ? "/" + id : ""), "main") : null,
-    chip("Tutto", "#/products"),
-    inCategory("none").length ? chip("⚠️ Senza Categoria", "#/products/none") : null,
-    state.categories.map(({ id, name }) => chip(name, "#/products/" + id)), edit),
-    items.length ? cards(items) : el("p", { className: "soft" }, "Nessun prodotto.")];
-}
-
 function keypad(product, name, back) {
   const label = name === "quantity" ? "quantità" : "minimo";
   // inputMode none: si può usare una tastiera vera, ma quella del tablet non copre lo schermo
@@ -526,15 +478,14 @@ function keypad(product, name, back) {
 function more() {
   origin = "";
   return ["Altro", "", settings(),
-    sendButtons("inventory", "tutto l'inventario "), installButton()];
+    sendButtons("inventory", "tutto l'inventario "), installButton(),
+    el("p", { className: "soft" }, "Il tuo ID Telegram: " + state.id)];
 }
 
 // --- PERSONALIZZAZIONE ---
 
 // Disegni fissi, scritti qui: è l'unico HTML inserito come tale
 const ICONS = {
-  phone: '<rect x="6.5" y="2.5" width="11" height="19" rx="2.6"/><path d="M10.8 18.2h2.4"/>',
-  tablet: '<rect x="2.5" y="5" width="19" height="13" rx="2.4"/><path d="M9 21.3h6"/>',
   sound: '<path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5z" fill="currentColor"/><path d="M15.5 9a4.2 4.2 0 0 1 0 6M18.2 6.5a7.8 7.8 0 0 1 0 11"/>',
   mute: '<path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5z" fill="currentColor"/><path d="M16 9.5l5 5M21 9.5l-5 5"/>',
 };
@@ -557,18 +508,6 @@ function change(changes) {
 
 function settings() {
   return el("div", { className: "settings" },
-    toggle("kitchen", look.kitchen ? "Torna alla modalità normale" : "Usa come tablet in cucina",
-      look.kitchen ? "tablet in cucina" : "modalità normale", look.kitchen,
-      ["phone", "tablet"], kitchen => {
-        setLook({ kitchen });
-        play("ok");
-        keepAwake();
-        show("home");
-        // Si resta davanti alle impostazioni, che nelle due modalità stanno in schermate diverse
-        history.replaceState(null, "", kitchen ? "#/more" : "#/");
-        navigate();
-        $("kitchen").scrollIntoView({ block: "center" });
-      }),
     state.group !== null && !state.locked ? el("a", { href: "#/only", className: "button" }, "🔒 Togli il mio inventario da qui",
       el("small", {}, "Ora: si aprono tutti i tuoi inventari")) : null,
     state.locked ? el("p", { className: "soft" }, "🔒 Qui si apre solo questo gruppo. Per riavere il tuo inventario premi Esci e rientra.") : null,
@@ -578,7 +517,7 @@ function settings() {
 // Per il tablet lasciato in cucina: il blocco lo fa il server, e finisce solo con un nuovo accesso
 function only() {
   if (state.group === null || state.locked) return null;
-  const back = look.kitchen ? "#/more" : "#/";
+  const back = "#/more";
   return ["Togliere il tuo inventario da qui?", back,
     el("p", {}, "Questo dispositivo aprirà solo l'inventario di ", el("b", {}, groupTitle()),
       ". Il tuo inventario personale e gli altri gruppi non si vedranno più qui, ma non si cancella niente."),
@@ -608,42 +547,13 @@ const swatches = choose => Object.entries(STYLES).map(([name, title]) => {
 function style() {
   const styles = swatches(style => change({ style }));
   for (const node of styles) node.id = "style-" + node.dataset.style;
-  return ["Personalizzazione", look.kitchen ? "#/more" : "#/", el("div", { className: "styles" }, styles),
+  return ["Personalizzazione", "#/more", el("div", { className: "styles" }, styles),
     el("div", { className: "settings" },
       toggle("sound", look.sound ? "Spegni i suoni" : "Attiva i suoni", look.sound ? "accesi" : "spenti", look.sound, ["mute", "sound"],
         sound => change({ sound })))];
 }
 
-function menu() {
-  if (look.kitchen) return products();
-  origin = "";
-  searched = "";
-  const tile = (icon, text, href) => {
-    const mark = el("span", {}, icon);
-    mark.setAttribute("aria-hidden", "true");
-    return el("a", { href, className: "tile" }, mark, text);
-  };
-  return ["HomeStock", "", state.locked ? el("p", { id: "locked" }, "👥 " + groupTitle())
-    : state.groups.length ? inventoryChoice() : null, el("nav", { className: "tiles" },
-    tile("🛒", "Prodotti", "#/products"), tile("📂", "Categorie", "#/categories"),
-    tile("🚨", "Lista Spesa", "#/shopping"), tile("📋", "Inventario", "#/inventory")),
-    el("p", { className: "soft" }, state.group === null ? "Il tuo inventario personale. ID " + state.id
-      : "Inventario del gruppo: lo vedono e lo modificano tutti i membri."),
-    settings(), installButton()];
-}
-
-function inventoryChoice() {
-  const option = (value, text) => el("option", { value, defaultSelected: String(state.group ?? "") === value }, text);
-  const choice = el("select", { id: "inventory" }, option("", "🏠 Personale"),
-    state.groups.map(({ id, title }) => option(String(id), "👥 " + title)));
-  choice.addEventListener("change", () => {
-    choice.disabled = true;
-    openInventory(choice.value || null);
-  });
-  return el("label", {}, "Inventario", choice);
-}
-
-// Nella modalità Tablet in cucina basta un tocco, e si resta nella sezione in cui si è
+// Basta un tocco, e si resta nella sezione in cui si è
 function inventoryButtons(section) {
   const hash = "#/" + (["shopping", "inventory"].includes(section) ? section : "products");
   return [{ id: null, title: "🏠 Personale" }, ...state.groups.map(({ id, title }) => ({ id, title: "👥 " + title }))]
@@ -712,29 +622,27 @@ const groupTitle = () => state.groups.find(({ id }) => id === state.group)?.titl
 
 function render() {
   const [, name, id, action] = location.hash.split("/");
-  const screen = Object.hasOwn(screens, name ?? "") ? screens[name](id, action) : menu();
+  const screen = Object.hasOwn(screens, name ?? "") ? screens[name](id, action) : products();
   if (!screen) return go("#/", notice);
-  let [title, back, ...content] = screen;
-  if (look.kitchen && back === "#/") back = "";  // ci sono già i bottoni delle sezioni
+  const [title, back, ...content] = screen;
   const focused = $("home").contains(document.activeElement) ? document.activeElement.id : "";
   $("title").textContent = title;
   document.title = back ? `${title} · HomeStock` : title;
   $("back").hidden = !back;
   $("back").href = back;
   // Il nome del gruppo non serve dove c'è già la scelta dell'inventario
-  const main = look.kitchen ? name === "more" : !back;
-  const picking = look.kitchen && !back && name !== "more" && state.groups.length > 0 && !state.locked;
-  $("where").hidden = picking || state.group === null || !look.kitchen && main;
+  const picking = !back && name !== "more" && state.groups.length > 0 && !state.locked;
+  $("where").hidden = picking || state.group === null;
   $("inventories").hidden = !picking;
   morph($("inventories"), picking ? inventoryButtons(name) : []);
   $("where").textContent = "👥 " + groupTitle();
-  $("logout").hidden = !main;
+  $("logout").hidden = name !== "more";
   for (const section of $("rail").children) {
     if (section.hash === "#/" + (sections[name] ?? "products")) section.setAttribute("aria-current", "true");
     else section.removeAttribute("aria-current");
   }
   const nodes = content.flat(Infinity).filter(node => node !== null);
-  const wanted = location.hash + look.kitchen + state.group;
+  const wanted = location.hash + state.group;
   if (drawn === wanted) {
     morph($("home"), nodes);
   } else {
@@ -788,22 +696,22 @@ addEventListener("pointerdown", () => { held = true; });
 for (const event of ["pointerup", "pointercancel"]) addEventListener(event, () => { setTimeout(() => { held = false; }); later(); });
 $("home").addEventListener("focusout", later);
 
-// Il tablet in cucina resta acceso, si aggiorna da solo e, se nessuno lo tocca, torna ai prodotti
+// La pagina si aggiorna da sola e, se nessuno la tocca, torna ai prodotti
 let touched = Date.now();
 for (const event of ["pointerdown", "keydown", "input"]) addEventListener(event, () => { touched = Date.now(); });
+const writing = () => [...$("home").querySelectorAll("form input")].some(input => input.value !== input.defaultValue);
 
-async function keepAwake() {
-  if (!look.kitchen || document.hidden) return;
-  try {
-    await navigator.wakeLock.request("screen");
-  } catch { /* non disponibile o batteria scarica: decide il dispositivo */ }
+function rest() {
+  const idle = Date.now() - touched > IDLE && !writing() && !["", "#/", "#/products"].includes(location.hash);
+  if (idle) go("#/products");
+  return idle;
 }
 
 let offline = false;
 
 async function follow() {
-  if (!look.kitchen || !state || document.hidden || $("home").hidden || waiting) return;
-  if (Date.now() - touched > IDLE && !["", "#/", "#/products"].includes(location.hash)) return go("#/products");
+  if (!state || document.hidden || $("home").hidden || waiting) return;
+  if (rest()) return;
   const before = changes, group = state.group;
   const result = await call("inventory");
   if (before !== changes || state?.group !== group) return;  // risposta più vecchia di ciò che si vede
@@ -822,8 +730,9 @@ setInterval(follow, FOLLOW);
 
 // Tornando alla pagina si vedono anche le modifiche fatte dal bot
 document.addEventListener("visibilitychange", () => {
-  keepAwake();
-  if (!document.hidden && state && !$("home").hidden && !waiting) load();
+  if (document.hidden || !state || $("home").hidden || waiting) return;
+  rest();  // subito, non al prossimo aggiornamento: la schermata cambierebbe sotto il dito
+  load();
 });
 
 // --- AVVIO ---
@@ -853,5 +762,4 @@ if (token) {
 } else {
   groupLink();
   load();
-  keepAwake();
 }

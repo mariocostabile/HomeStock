@@ -1,23 +1,22 @@
-// Aspetto, modalità e suoni. Le scelte valgono solo per questo dispositivo.
+// Aspetto e suoni. Le scelte valgono solo per questo dispositivo.
 // Caricato prima della pagina, così non si vede per un attimo lo stile sbagliato
 
 const STYLES = {
   classico: "Classico", fumetto: "Fumetto", neon: "Neon", barattoli: "Barattoli",
   "fumetto-barattoli": "Fumetto + barattoli", caramella: "Caramella", calamite: "Calamite",
 };
-const look = { kitchen: false, style: "", sound: true };
+const look = { style: "", sound: true };
 try {
   Object.assign(look, JSON.parse(localStorage.getItem("look")));
 } catch { /* scelte illeggibili: si riparte da quelle iniziali */ }
 // Prima gli stili erano due, di giorno e di sera: resta quello che si vedeva
 look.style ||= look.dark ?? matchMedia("(prefers-color-scheme: dark)").matches ? look.night : look.day;
 if (!Object.hasOwn(STYLES, look.style)) look.style = "classico";
-for (const old of ["dark", "day", "night"]) delete look[old];
+for (const old of ["dark", "day", "night", "kitchen"]) delete look[old];
 
 function applyLook() {
   const root = document.documentElement;
   root.dataset.style = look.style;
-  root.toggleAttribute("data-kitchen", look.kitchen);
   document.querySelector("meta[name=theme-color]").content = getComputedStyle(root).getPropertyValue("--page").trim();
 }
 
