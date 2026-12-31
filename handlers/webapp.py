@@ -33,7 +33,7 @@ async def webapp(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
 
     user_id = update.effective_user.id
-    copy = InlineKeyboardButton("📋 Copia il tuo ID", copy_text=CopyTextButton(str(user_id)), style="primary")
+    copy = InlineKeyboardButton("📋 Copia il tuo ID", copy_text=CopyTextButton(str(user_id)))
     link = f"{config.WEB_URL}#{user_id}.{accounts.create_link(user_id)}"
     if accounts.has_account(user_id):
         buttons = [[copy],
